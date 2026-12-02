@@ -1,0 +1,45 @@
+
+name: AK Electrical Works APK Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Extract Flutter Project
+        run: |
+          mkdir source
+          unzip -q AK_ELECTRICAL_WORKS_Improved_Source.zip -d source
+          PROJECT_DIR=$(find source -name pubspec.yaml -printf '%h\n' | head -n 1)
+          test -n "$PROJECT_DIR"
+          cp -R "$PROJECT_DIR"/. .
+
+      - name: Create Android Platform
+        run: flutter create . --platforms android
+
+      - name: Get Dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AK-ELECTRICAL-WORKS-APK
+          path: build/app/outputs/flutter-apk/app-release.apk

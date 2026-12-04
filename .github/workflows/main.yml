@@ -1,10 +1,11 @@
-
 name: AK Electrical Works APK Build
 
 on:
   workflow_dispatch:
   push:
     paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
       - '**.zip'
       - '.github/workflows/**'
 
@@ -15,6 +16,11 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Save New Main Dart File
+        run: |
+          mkdir -p /tmp/custom
+          cp lib/main.dart /tmp/custom/main.dart
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -28,6 +34,11 @@ jobs:
           PROJECT_DIR=$(find source -name pubspec.yaml -printf '%h\n' | head -n 1)
           test -n "$PROJECT_DIR"
           cp -R "$PROJECT_DIR"/. .
+
+      - name: Restore New Main Dart File
+        run: |
+          mkdir -p lib
+          cp /tmp/custom/main.dart lib/main.dart
 
       - name: Create Android Platform
         run: flutter create . --platforms android

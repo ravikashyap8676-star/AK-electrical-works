@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'AK_ELECTRICAL_WORKS_Update_1_1(1).zip'
+      - 'AK_ELECTRICAL_WORKS_Update_1_1(1)(1).zip'
       - '.github/workflows/**'
 
 permissions:
@@ -36,10 +36,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          ZIP_FILE="AK_ELECTRICAL_WORKS_Update_1_1(1).zip"
+          ZIP_FILE="AK_ELECTRICAL_WORKS_Update_1_1(1)(1).zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: $ZIP_FILE not found in repository root"
+            echo "Files in repository root:"
+            ls -la
             exit 1
           fi
 
@@ -105,4 +107,3 @@ jobs:
           path: AK-Electrical-Works.apk
           if-no-files-found: error
           retention-days: 14
-          

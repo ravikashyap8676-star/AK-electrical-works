@@ -30,7 +30,7 @@ class Product {
   final double price;
   final int stock;
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
+  Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'model': model,
@@ -41,7 +41,7 @@ class Product {
 
   factory Product.fromJson(Map<String, dynamic> json) {
     return Product(
-      id: (json['id'] ?? DateTime.now().microsecondsSinceEpoch).toString(),
+      id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
       model: (json['model'] ?? '').toString(),
       category: (json['category'] ?? 'Accessories').toString(),
@@ -113,10 +113,11 @@ class _StoreHomeState extends State<StoreHome> {
   int tab = 0;
   bool isOwner = false;
   bool loading = true;
+  String accountType = 'Retail';
   String language = 'English';
   String selectedCategory = 'All Parts';
 
-  final TextEditingController homeSearch = TextEditingController();
+  final TextEditingController search = TextEditingController();
   final TextEditingController shopSearch = TextEditingController();
   final List<Product> products = <Product>[];
 
@@ -132,8 +133,6 @@ class _StoreHomeState extends State<StoreHome> {
     MapEntry('All Parts', Icons.grid_view),
   ];
 
-  bool get hindi => language == 'हिंदी';
-
   @override
   void initState() {
     super.initState();
@@ -142,7 +141,7 @@ class _StoreHomeState extends State<StoreHome> {
 
   @override
   void dispose() {
-    homeSearch.dispose();
+    search.dispose();
     shopSearch.dispose();
     super.dispose();
   }
@@ -151,22 +150,27 @@ class _StoreHomeState extends State<StoreHome> {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final String? saved = prefs.getString(productsStorageKey);
-      if (saved != null && saved.isNotEmpty) {
+      if (saved != null) {
         final dynamic decoded = jsonDecode(saved);
         if (decoded is List) {
           products
             ..clear()
-            ..addAll(decoded.whereType<Map>().map(
-              (dynamic item) => Product.fromJson(
-                Map<String, dynamic>.from(item as Map),
-              ),
-            ));
+            ..addAll(
+              decoded
+                  .whereType<Map>()
+                  .map((dynamic item) => Product.fromJson(
+                        Map<String, dynamic>.from(item),
+                      )),
+            );
         }
       }
     } catch (error) {
-      debugPrint('Could not load products: $error');
+      debugPrint('Could not load saved products: $error');
     }
-    if (mounted) setState(() => loading = false);
+
+    if (mounted) {
+      setState(() => loading = false);
+    }
   }
 
   Future<void> _saveProducts() async {
@@ -174,22 +178,16 @@ class _StoreHomeState extends State<StoreHome> {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await prefs.setString(
         productsStorageKey,
-        jsonEncode(products.map((Product item) => item.toJson()).toList()),
+        jsonEncode(products.map((Product p) => p.toJson()).toList()),
       );
     } catch (error) {
       _message('Could not save products: $error');
     }
   }
 
-  void _message(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
-  }
-
   List<Product> get visibleProducts {
     final String query = shopSearch.text.trim().toLowerCase();
+
     return products.where((Product product) {
       final bool categoryMatches = selectedCategory == 'All Parts' ||
           product.category == selectedCategory;
@@ -197,42 +195,57 @@ class _StoreHomeState extends State<StoreHome> {
           product.name.toLowerCase().contains(query) ||
           product.model.toLowerCase().contains(query) ||
           product.category.toLowerCase().contains(query);
+
       return categoryMatches && searchMatches;
     }).toList();
   }
 
+  void _message(String value) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(value)),
+    );
+  }
+
   Future<void> _ownerLogin() async {
     final TextEditingController pinController = TextEditingController();
+
     final bool? accepted = await showDialog<bool>(
       context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('Owner Login'),
-        content: TextField(
-          controller: pinController,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Owner PIN'),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Owner Login'),
+          content: TextField(
+            controller: pinController,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Owner PIN'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              pinController.text.trim() == ownerPin,
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
             ),
-            child: const Text('Login'),
-          ),
-        ],
-      ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                pinController.text.trim() == ownerPin,
+              ),
+              child: const Text('Login'),
+            ),
+          ],
+        );
+      },
     );
+
     pinController.dispose();
+
     if (!mounted) return;
     if (accepted == true) {
       setState(() => isOwner = true);
       _message('Owner mode enabled.');
+    } else if (accepted == null) {
+      return;
     } else if (accepted == false) {
       _message('Incorrect Owner PIN.');
     }
@@ -241,14 +254,14 @@ class _StoreHomeState extends State<StoreHome> {
   void _openCategory(String category) {
     setState(() {
       selectedCategory = category;
-      shopSearch.clear();
       tab = 1;
+      shopSearch.clear();
     });
   }
 
   void _searchFromHome(String value) {
+    shopSearch.text = value;
     setState(() {
-      shopSearch.text = value;
       selectedCategory = 'All Parts';
       tab = 1;
     });
@@ -270,149 +283,163 @@ class _StoreHomeState extends State<StoreHome> {
     final TextEditingController stockController = TextEditingController(
       text: (product?.stock ?? 1).toString(),
     );
+
     String category = product?.category ?? 'Displays';
     String? errorMessage;
 
     await showDialog<void>(
       context: context,
-      builder: (BuildContext dialogContext) => StatefulBuilder(
-        builder: (BuildContext context, StateSetter refreshDialog) =>
-            AlertDialog(
-          title: Text(product == null ? 'Add New Product' : 'Edit Product'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextField(
-                  controller: nameController,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Product name *',
-                    hintText: 'e.g. Samsung Display',
-                  ),
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter refreshDialog) {
+            return AlertDialog(
+              title: Text(product == null ? 'Add New Product' : 'Edit Product'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    TextField(
+                      controller: nameController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Product name *',
+                        hintText: 'e.g. Samsung Display',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: modelController,
+                      decoration: const InputDecoration(
+                        labelText: 'Mobile model',
+                        hintText: 'e.g. A14 / Y20',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: category,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                      ),
+                      items: categories
+                          .where((entry) => entry.key != 'All Parts')
+                          .map(
+                            (entry) => DropdownMenuItem<String>(
+                              value: entry.key,
+                              child: Text(entry.key),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (String? value) {
+                        if (value != null) {
+                          refreshDialog(() => category = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: priceController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Selling price (₹) *',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: stockController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Stock quantity *',
+                      ),
+                    ),
+                    if (errorMessage != null) ...<Widget>[
+                      const SizedBox(height: 10),
+                      Text(
+                        errorMessage!,
+                        style: const TextStyle(color: Colors.redAccent),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: modelController,
-                  decoration: const InputDecoration(
-                    labelText: 'Mobile model',
-                    hintText: 'e.g. A14 / Y20',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: category,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Category'),
-                  items: categories
-                      .where((MapEntry<String, IconData> item) =>
-                          item.key != 'All Parts')
-                      .map((MapEntry<String, IconData> item) =>
-                          DropdownMenuItem<String>(
-                            value: item.key,
-                            child: Text(item.key),
-                          ))
-                      .toList(),
-                  onChanged: (String? value) {
-                    if (value != null) {
-                      refreshDialog(() => category = value);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: priceController,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration:
-                      const InputDecoration(labelText: 'Selling price (₹) *'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: stockController,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'Stock quantity *'),
-                ),
-                if (errorMessage != null) ...<Widget>[
-                  const SizedBox(height: 10),
-                  Text(
-                    errorMessage!,
-                    style: const TextStyle(color: Colors.redAccent),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: orange,
-                foregroundColor: dark,
               ),
-              onPressed: () async {
-                final String name = nameController.text.trim();
-                final double? price =
-                    double.tryParse(priceController.text.trim());
-                final int? stock = int.tryParse(stockController.text.trim());
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: orange,
+                    foregroundColor: dark,
+                  ),
+                  onPressed: () async {
+                    final String name = nameController.text.trim();
+                    final double? price =
+                        double.tryParse(priceController.text.trim());
+                    final int? stock =
+                        int.tryParse(stockController.text.trim());
 
-                if (name.isEmpty) {
-                  refreshDialog(
-                      () => errorMessage = 'Please enter product name.');
-                  return;
-                }
-                if (price == null || price < 0) {
-                  refreshDialog(
-                      () => errorMessage = 'Enter a valid selling price.');
-                  return;
-                }
-                if (stock == null || stock < 0) {
-                  refreshDialog(
-                      () => errorMessage = 'Enter a valid stock quantity.');
-                  return;
-                }
+                    if (name.isEmpty) {
+                      refreshDialog(
+                        () => errorMessage = 'Please enter product name.',
+                      );
+                      return;
+                    }
+                    if (price == null || price < 0) {
+                      refreshDialog(
+                        () => errorMessage = 'Enter a valid selling price.',
+                      );
+                      return;
+                    }
+                    if (stock == null || stock < 0) {
+                      refreshDialog(
+                        () => errorMessage = 'Enter a valid stock quantity.',
+                      );
+                      return;
+                    }
 
-                if (product == null) {
-                  products.add(Product(
-                    id: DateTime.now().microsecondsSinceEpoch.toString(),
-                    name: name,
-                    model: modelController.text.trim(),
-                    category: category,
-                    price: price,
-                    stock: stock,
-                  ));
-                } else {
-                  final int index = products.indexWhere(
-                    (Product item) => item.id == product.id,
-                  );
-                  if (index != -1) {
-                    products[index] = product.copyWith(
-                      name: name,
-                      model: modelController.text.trim(),
-                      category: category,
-                      price: price,
-                      stock: stock,
-                    );
-                  }
-                }
+                    if (product == null) {
+                      products.add(
+                        Product(
+                          id: DateTime.now().microsecondsSinceEpoch.toString(),
+                          name: name,
+                          model: modelController.text.trim(),
+                          category: category,
+                          price: price,
+                          stock: stock,
+                        ),
+                      );
+                    } else {
+                      final int index = products.indexWhere(
+                        (Product item) => item.id == product.id,
+                      );
+                      if (index != -1) {
+                        products[index] = product.copyWith(
+                          name: name,
+                          model: modelController.text.trim(),
+                          category: category,
+                          price: price,
+                          stock: stock,
+                        );
+                      }
+                    }
 
-                await _saveProducts();
-                if (!mounted) return;
-                setState(() {});
-                Navigator.pop(dialogContext);
-                _message(product == null
-                    ? 'Product added successfully.'
-                    : 'Product updated successfully.');
-              },
-              child: const Text('Save Product'),
-            ),
-          ],
-        ),
-      ),
+                    await _saveProducts();
+                    if (!mounted) return;
+                    setState(() {});
+                    Navigator.pop(dialogContext);
+                    _message(product == null
+                        ? 'Product added successfully.'
+                        : 'Product updated successfully.');
+                  },
+                  child: const Text('Save Product'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
 
     nameController.dispose();
@@ -426,6 +453,7 @@ class _StoreHomeState extends State<StoreHome> {
       _message('Only Owner can delete products.');
       return;
     }
+
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
@@ -437,16 +465,17 @@ class _StoreHomeState extends State<StoreHome> {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
             style: FilledButton.styleFrom(
               backgroundColor: Colors.red,
               foregroundColor: Colors.white,
             ),
-            onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+
     if (confirmed == true && mounted) {
       setState(() {
         products.removeWhere((Product item) => item.id == product.id);
@@ -456,360 +485,14 @@ class _StoreHomeState extends State<StoreHome> {
     }
   }
 
-  Widget _homePage() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: <Widget>[
-        Text(
-          hindi
-              ? 'AK ELECTRICAL WORKS में आपका स्वागत है'
-              : 'Welcome to AK ELECTRICAL WORKS',
-          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          hindi
-              ? 'मोबाइल पार्ट्स • एक्सेसरीज • रिपेयरिंग'
-              : 'Mobile Parts • Accessories • Repairing',
-          style: const TextStyle(color: Colors.white70),
-        ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: homeSearch,
-          textInputAction: TextInputAction.search,
-          onSubmitted: _searchFromHome,
-          decoration: InputDecoration(
-            hintText: hindi
-                ? 'पार्ट्स या मोबाइल मॉडल खोजें...'
-                : 'Search parts or phone model...',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.arrow_forward),
-              onPressed: () => _searchFromHome(homeSearch.text),
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: const LinearGradient(
-              colors: <Color>[Color(0xFF663600), Color(0xFF1C160F)],
-            ),
-            border: Border.all(color: orange),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              const Text(
-                'AK ELECTRICAL WORKS',
-                style: TextStyle(
-                  color: orange,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                hindi
-                    ? 'सभी मोबाइल पार्ट्स और एक्सेसरीज उपलब्ध'
-                    : 'All Mobile Parts & Accessories Available',
-                style: const TextStyle(fontSize: 15),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                '${products.length} ${hindi ? 'प्रोडक्ट उपलब्ध' : 'products listed'}',
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          hindi ? 'कैटेगरी चुनें' : 'Browse Categories',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 10),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: categories.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 2.7,
-          ),
-          itemBuilder: (BuildContext context, int index) {
-            final MapEntry<String, IconData> item = categories[index];
-            return Card(
-              color: const Color(0xFF202020),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => _openCategory(item.key),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(item.value, color: orange),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          item.key,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _productCard(Product product) {
-    return Card(
-      color: const Color(0xFF202020),
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: <Widget>[
-            CircleAvatar(
-              backgroundColor: orange.withValues(alpha: 0.16),
-              child: const Icon(Icons.phone_android, color: orange),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    product.name,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                  if (product.model.isNotEmpty)
-                    Text('Model: ${product.model}',
-                        style: const TextStyle(color: Colors.white70)),
-                  Text(
-                    '${product.category} • Stock: ${product.stock}',
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '₹${product.price.toStringAsFixed(0)}',
-                    style: const TextStyle(
-                      color: orange,
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (isOwner) ...<Widget>[
-              IconButton(
-                tooltip: 'Edit product',
-                onPressed: () => _showProductDialog(product: product),
-                icon: const Icon(Icons.edit_outlined, color: orange),
-              ),
-              IconButton(
-                tooltip: 'Delete product',
-                onPressed: () => _deleteProduct(product),
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _shopPage() {
-    final List<Product> items = visibleProducts;
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-          child: TextField(
-            controller: shopSearch,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: hindi ? 'प्रोडक्ट खोजें...' : 'Search products...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: shopSearch.text.isEmpty
-                  ? null
-                  : IconButton(
-                      onPressed: () {
-                        shopSearch.clear();
-                        setState(() {});
-                      },
-                      icon: const Icon(Icons.close),
-                    ),
-            ),
-          ),
-        ),
-        SizedBox(
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            children: categories.map((MapEntry<String, IconData> item) {
-              final bool selected = selectedCategory == item.key;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: ChoiceChip(
-                  label: Text(item.key),
-                  selected: selected,
-                  selectedColor: orange,
-                  onSelected: (_) =>
-                      setState(() => selectedCategory = item.key),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        Expanded(
-          child: items.isEmpty
-              ? Center(
-                  child: Text(
-                    products.isEmpty
-                        ? (hindi
-                            ? 'अभी कोई प्रोडक्ट नहीं है। Owner Login करके जोड़ें।'
-                            : 'No products yet. Owner Login to add products.')
-                        : (hindi
-                            ? 'कोई प्रोडक्ट नहीं मिला।'
-                            : 'No matching products found.'),
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: items.length,
-                  itemBuilder: (BuildContext context, int index) =>
-                      _productCard(items[index]),
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _ordersPage() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: <Widget>[
-        const Text(
-          'Orders',
-          style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          color: const Color(0xFF202020),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              children: <Widget>[
-                const Icon(Icons.receipt_long, size: 46, color: orange),
-                const SizedBox(height: 12),
-                Text(
-                  hindi
-                      ? 'ऑर्डर मैनेजमेंट जल्द जोड़ा जाएगा।'
-                      : 'Order management will be added in a future update.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  hindi
-                      ? 'अभी Shop टैब से प्रोडक्ट और स्टॉक देखें।'
-                      : 'For now, view products and stock in the Shop tab.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _accountPage() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: <Widget>[
-        const CircleAvatar(
-          radius: 34,
-          backgroundColor: orange,
-          child: Icon(Icons.store, color: dark, size: 34),
-        ),
-        const SizedBox(height: 12),
-        const Center(
-          child: Text(
-            'AK ELECTRICAL WORKS',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Card(
-          color: const Color(0xFF202020),
-          child: ListTile(
-            leading: const Icon(Icons.admin_panel_settings, color: orange),
-            title: const Text('Account access'),
-            subtitle: Text(isOwner ? 'Owner mode active' : 'Staff / Viewer mode'),
-            trailing: TextButton(
-              onPressed: isOwner
-                  ? () => setState(() => isOwner = false)
-                  : _ownerLogin,
-              child: Text(isOwner ? 'Logout' : 'Owner Login'),
-            ),
-          ),
-        ),
-        Card(
-          color: const Color(0xFF202020),
-          child: ListTile(
-            leading: const Icon(Icons.language, color: orange),
-            title: const Text('Language'),
-            subtitle: Text(language),
-            trailing: TextButton(
-              onPressed: () => setState(() {
-                language = hindi ? 'English' : 'हिंदी';
-              }),
-              child: Text(hindi ? 'English' : 'हिंदी'),
-            ),
-          ),
-        ),
-        const Card(
-          color: Color(0xFF202020),
-          child: ListTile(
-            leading: Icon(Icons.info_outline, color: orange),
-            title: Text('App version'),
-            subtitle: Text('AK Electrical Works • 1.0.0'),
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'Note: Product prices and product changes are restricted to Owner mode in this app.',
-          style: TextStyle(color: Colors.white60),
-          textAlign: TextAlign.center,
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    // Explicit List<Widget> prevents the List<dynamic> / IndexedStack error.
     final List<Widget> pages = <Widget>[
-      _homePage(),
-      _shopPage(),
-      _ordersPage(),
-      _accountPage(),
+      _home(),
+      _shop(),
+      _orders(),
+      _account(),
     ];
 
     return Scaffold(
@@ -838,10 +521,10 @@ class _StoreHomeState extends State<StoreHome> {
         actions: <Widget>[
           TextButton(
             onPressed: () => setState(
-              () => language = hindi ? 'English' : 'हिंदी',
+              () => language = language == 'English' ? 'हिंदी' : 'English',
             ),
             child: Text(
-              hindi ? 'EN' : 'हिंदी',
+              language == 'English' ? 'हिंदी' : 'EN',
               style: const TextStyle(color: orange),
             ),
           ),
@@ -858,7 +541,9 @@ class _StoreHomeState extends State<StoreHome> {
         ],
       ),
       body: loading
-          ? const Center(child: CircularProgressIndicator(color: orange))
+          ? const Center(
+              child: CircularProgressIndicator(color: orange),
+            )
           : IndexedStack(
               index: tab,
               children: pages,
@@ -895,6 +580,465 @@ class _StoreHomeState extends State<StoreHome> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _home() {
+    final bool hindi = language == 'हिंदी';
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Text(
+          hindi
+              ? 'AK ELECTRICAL WORKS में आपका स्वागत है'
+              : 'Welcome to AK ELECTRICAL WORKS',
+          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          hindi
+              ? 'मोबाइल पार्ट्स • एक्सेसरीज • रिपेयरिंग'
+              : 'Mobile Parts • Accessories • Repairing',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: search,
+          onSubmitted: _searchFromHome,
+          decoration: InputDecoration(
+            hintText: hindi
+                ? 'पार्ट्स या मोबाइल मॉडल खोजें...'
+                : 'Search parts or phone model...',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: IconButton(
+              icon: const Icon(Icons.arrow_forward),
+              onPressed: () => _searchFromHome(search.text),
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: const LinearGradient(
+              colors: <Color>[Color(0xFF663600), Color(0xFF1C160F)],
+            ),
+            border: Border.all(color: orange),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                'AK ELECTRICAL WORKS',
+                style: TextStyle(
+                  color: orange,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                hindi ? 'आपके मोबाइल की हर जरूरत' : 'Everything Your Mobile Needs',
+                style: const TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 5),
+              const Text(
+                'Quality Parts • Trusted Service',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          hindi ? 'कैटेगरी चुनें' : 'Shop by Category',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: categories.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 4,
+            childAspectRatio: .85,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+          ),
+          itemBuilder: (BuildContext context, int index) {
+            final MapEntry<String, IconData> item = categories[index];
+            return InkWell(
+              onTap: () => _openCategory(item.key),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF202020),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: orange.withOpacity(.5)),
+                ),
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(item.value, color: orange, size: 27),
+                    const SizedBox(height: 7),
+                    Text(
+                      item.key,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        Text(
+          hindi ? 'खरीदारी का प्रकार' : 'Choose Account Type',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 10),
+        SegmentedButton<String>(
+          segments: const <ButtonSegment<String>>[
+            ButtonSegment<String>(
+              value: 'Retail',
+              label: Text('Retail'),
+              icon: Icon(Icons.person),
+            ),
+            ButtonSegment<String>(
+              value: 'Wholesale',
+              label: Text('Wholesale'),
+              icon: Icon(Icons.store),
+            ),
+          ],
+          selected: <String>{accountType},
+          onSelectionChanged: (Set<String> value) {
+            setState(() => accountType = value.first);
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          accountType == 'Retail'
+              ? 'Retail prices are visible in the catalogue.'
+              : 'Wholesale account approval/login is not connected yet.',
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () => _message(
+            'Repair booking will be connected in the next update.',
+          ),
+          icon: const Icon(Icons.build, color: orange),
+          label: const Text('Book Mobile Repairing'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: orange,
+            side: const BorderSide(color: orange),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _shop() {
+    final List<Product> items = visibleProducts;
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+          child: TextField(
+            controller: shopSearch,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'Search product name or model',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: IconButton(
+                onPressed: () {
+                  shopSearch.clear();
+                  setState(() {});
+                },
+                icon: const Icon(Icons.clear),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 48,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: <Widget>[
+              _categoryChip('All Parts'),
+              ...categories
+                  .where((MapEntry<String, IconData> item) =>
+                      item.key != 'All Parts')
+                  .map((MapEntry<String, IconData> item) =>
+                      _categoryChip(item.key)),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  selectedCategory,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Text(
+                '${items.length} products',
+                style: const TextStyle(color: Colors.white60),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(
+                          Icons.inventory_2_outlined,
+                          color: orange,
+                          size: 54,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No products added yet',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Owner can login to add the first product.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                        if (isOwner) ...<Widget>[
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                            onPressed: () => _showProductDialog(),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add Product'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: orange,
+                              foregroundColor: dark,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (BuildContext context, int index) {
+                    final Product product = items[index];
+                    return Card(
+                      color: const Color(0xFF202020),
+                      child: ListTile(
+                        onTap: isOwner
+                            ? () => _showProductDialog(product: product)
+                            : null,
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0xFF493018),
+                          child: Icon(
+                            Icons.phone_android,
+                            color: orange,
+                          ),
+                        ),
+                        title: Text(
+                          product.name,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          '${product.model.isEmpty ? product.category : '${product.model} • ${product.category}'}'
+                          '\nStock: ${product.stock}'
+                          '${isOwner ? '  •  Tap to edit' : ''}',
+                        ),
+                        isThreeLine: true,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '₹${product.price.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                color: orange,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            if (isOwner)
+                              PopupMenuButton<String>(
+                                onSelected: (String value) {
+                                  if (value == 'edit') {
+                                    _showProductDialog(product: product);
+                                  } else if (value == 'delete') {
+                                    _deleteProduct(product);
+                                  }
+                                },
+                                itemBuilder: (BuildContext context) =>
+                                    const <PopupMenuEntry<String>>[
+                                  PopupMenuItem<String>(
+                                    value: 'edit',
+                                    child: Text('Edit'),
+                                  ),
+                                  PopupMenuItem<String>(
+                                    value: 'delete',
+                                    child: Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _categoryChip(String category) {
+    final bool selected = selectedCategory == category;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      child: ChoiceChip(
+        label: Text(category),
+        selected: selected,
+        selectedColor: orange,
+        labelStyle: TextStyle(color: selected ? dark : Colors.white),
+        onSelected: (_) => setState(() => selectedCategory = category),
+      ),
+    );
+  }
+
+  Widget _orders() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(
+              Icons.receipt_long_outlined,
+              color: orange,
+              size: 58,
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Orders',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Your orders will appear here when order management is added.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => setState(() => tab = 1),
+              icon: const Icon(Icons.storefront),
+              label: const Text('Go to Shop'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _account() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        const CircleAvatar(
+          radius: 38,
+          backgroundColor: Color(0xFF493018),
+          child: Icon(Icons.person, color: orange, size: 42),
+        ),
+        const SizedBox(height: 12),
+        const Center(
+          child: Text(
+            'AK ELECTRICAL WORKS',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Center(
+          child: Text(
+            isOwner ? 'Owner mode' : 'Staff / Viewer mode',
+            style: TextStyle(
+              color: isOwner ? orange : Colors.white70,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Card(
+          color: const Color(0xFF202020),
+          child: Column(
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.inventory_2, color: orange),
+                title: const Text('Total Products'),
+                trailing: Text('${products.length}'),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.admin_panel_settings, color: orange),
+                title: const Text('Account Access'),
+                subtitle: Text(
+                  isOwner
+                      ? 'Owner can add, edit, delete products and change prices.'
+                      : 'Staff can view products. Price editing is disabled.',
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.lock_outline, color: orange),
+                title: Text(isOwner ? 'Owner Logout' : 'Owner Login'),
+                onTap: isOwner
+                    ? () {
+                        setState(() => isOwner = false);
+                        _message('Owner mode disabled.');
+                      }
+                    : _ownerLogin,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Center(
+          child: Text(
+            'AK ELECTRICAL WORKS',
+            style: TextStyle(color: Colors.white38, fontSize: 12),
+          ),
+        ),
+      ],
     );
   }
 }

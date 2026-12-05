@@ -90,7 +90,9 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_DIR"
+          flutter pub add shared_preferences
           flutter pub get
+          
 
       - name: Build APK With Retry
         run: |

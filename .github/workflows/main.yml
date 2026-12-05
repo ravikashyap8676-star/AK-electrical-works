@@ -1,10 +1,10 @@
-name: AK Electrical Works APK Build
+name: AK Electrical Works Premium APK Build
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'AK_ELECTRICAL_WORKS_FIXED.zip'
+      - 'AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip'
       - '.github/workflows/**'
 
 permissions:
@@ -14,7 +14,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -31,80 +30,53 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extract Updated Flutter Project
+      - name: Extract Project
         shell: bash
         run: |
           set -euo pipefail
-
-          ZIP_FILE="AK_ELECTRICAL_WORKS_FIXED.zip"
-
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: $ZIP_FILE not found in repository root"
-            echo "Files in repository root:"
-            ls -la
-            exit 1
-          fi
-
+          ZIP_FILE="AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip"
+          test -f "$ZIP_FILE" || { echo "Missing $ZIP_FILE"; ls -la; exit 1; }
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
-
           PROJECT_DIR="$(find source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: pubspec.yaml not found inside updated ZIP"
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
-            echo "ERROR: lib/main.dart not found inside updated ZIP project"
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/assets/ak_logo.png" ]; then
-            echo "ERROR: assets/ak_logo.png not found inside updated ZIP project"
-            exit 1
-          fi
-
+          test -n "$PROJECT_DIR"
+          test -f "$PROJECT_DIR/lib/main.dart"
+          test -f "$PROJECT_DIR/assets/ak_logo.png"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Using updated Flutter project: $PROJECT_DIR"
 
       - name: Create Android Platform
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
             flutter create --platforms=android --project-name ak_electrical_works .
           fi
 
-      - name: Get Flutter Dependencies
-        shell: bash
+      - name: Get Dependencies
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           flutter pub get
 
-      - name: Generate App Launcher Icon
-        shell: bash
+      - name: Generate Launcher Icon
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           dart run flutter_launcher_icons
 
       - name: Build Release APK
-        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/AK-Electrical-Works.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/AK-Electrical-Works-Premium.apk"
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AK-Electrical-Works-APK
-          path: AK-Electrical-Works.apk
+          name: AK-Electrical-Works-Premium-APK
+          path: AK-Electrical-Works-Premium.apk
           if-no-files-found: error
           retention-days: 14
           

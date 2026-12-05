@@ -7,6 +7,7 @@ on:
     paths:
       - 'lib/**'
       - '*.zip'
+      - 'pubspec.yaml'
       - '.github/workflows/**'
 
 jobs:
@@ -25,6 +26,14 @@ jobs:
       - name: Extract Flutter Project
         run: |
           set -e
+          if [ ! -f lib/main.dart ]; then
+            echo "ERROR: lib/main.dart not found"
+            exit 1
+          fi
+          if [ ! -f AK_ELECTRICAL_WORKS_Improved_Source.zip ]; then
+            echo "ERROR: Source ZIP not found"
+            exit 1
+          fi
           mkdir -p /tmp/ak-main
           cp lib/main.dart /tmp/ak-main/main.dart
           mkdir -p source
@@ -38,6 +47,14 @@ jobs:
           cp /tmp/ak-main/main.dart "$PROJECT_DIR/lib/main.dart"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+      - name: Create Android Platform
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
+            flutter create --platforms=android .
+          fi
+
       - name: Flutter Dependencies
         run: |
           cd "$PROJECT_DIR"
@@ -45,6 +62,7 @@ jobs:
 
       - name: Build APK
         run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/AK-Electrical-Works.apk"

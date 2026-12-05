@@ -1,14 +1,14 @@
-
 name: AK Electrical Works APK Build
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'lib/**'
-      - '**/*.zip'
-      - 'pubspec.yaml'
+      - 'AK_ELECTRICAL_WORKS_Update_1_1.zip'
       - '.github/workflows/**'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -29,101 +29,74 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
-      - name: Extract Flutter Project
+      - name: Extract Updated Flutter Project
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          if [ ! -f lib/main.dart ]; then
-            echo "ERROR: lib/main.dart not found"
+          ZIP_FILE="AK_ELECTRICAL_WORKS_Update_1_1.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: $ZIP_FILE not found in repository root"
             exit 1
           fi
-
-          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Source ZIP not found"
-            exit 1
-          fi
-
-          mkdir -p /tmp/ak-main
-          cp lib/main.dart /tmp/ak-main/main.dart
 
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-          PROJECT_DIR=$(find source -name pubspec.yaml -print -quit | xargs -r dirname)
+          PROJECT_DIR="$(find source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: pubspec.yaml not found"
+            echo "ERROR: pubspec.yaml not found inside updated ZIP"
             exit 1
           fi
 
-          mkdir -p "$PROJECT_DIR/lib"
-          cp /tmp/ak-main/main.dart "$PROJECT_DIR/lib/main.dart"
+          if [ ! -f "$PROJECT_DIR/lib/main.dart" ]; then
+            echo "ERROR: lib/main.dart not found inside updated ZIP project"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/assets/ak_logo.png" ]; then
+            echo "ERROR: assets/ak_logo.png not found inside updated ZIP project"
+            exit 1
+          fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Flutter project found: $PROJECT_DIR"
-
-      - name: Cache Flutter and Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ~/.pub-cache
-          key: ${{ runner.os }}-ak-flutter-${{ hashFiles('**/pubspec.yaml', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-ak-flutter-
+          echo "Using updated Flutter project: $PROJECT_DIR"
 
       - name: Create Android Platform
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJECT_DIR"
 
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            flutter create --platforms=android .
+            flutter create --platforms=android --project-name ak_electrical_works .
           fi
 
-      - name: Flutter Dependencies
+      - name: Get Flutter Dependencies
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJECT_DIR"
-          flutter pub add shared_preferences
           flutter pub get
-          
 
-      - name: Build APK With Retry
+      - name: Generate App Launcher Icon
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJECT_DIR"
+          dart run flutter_launcher_icons
 
-          SUCCESS=0
-
-          for ATTEMPT in 1 2 3 4
-          do
-            echo "APK Build Attempt: $ATTEMPT"
-
-            if flutter build apk --release; then
-              SUCCESS=1
-              break
-            fi
-
-            if [ "$ATTEMPT" -lt 4 ]; then
-              WAIT=$((ATTEMPT * 60))
-              echo "Build failed. Waiting $WAIT seconds..."
-              sleep "$WAIT"
-            fi
-          done
-
-          if [ "$SUCCESS" -ne 1 ]; then
-            echo "ERROR: APK Build failed after 4 attempts"
-            exit 1
-          fi
-
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            "$GITHUB_WORKSPACE/AK-Electrical-Works.apk"
+      - name: Build Release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/AK-Electrical-Works.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -131,4 +104,5 @@ jobs:
           name: AK-Electrical-Works-APK
           path: AK-Electrical-Works.apk
           if-no-files-found: error
+          retention-days: 14
           

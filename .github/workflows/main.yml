@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip'
+      - 'google-services.json'
       - '.github/workflows/**'
 
 permissions:
@@ -36,12 +37,13 @@ jobs:
           set -euo pipefail
           ZIP_FILE="AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip"
           test -f "$ZIP_FILE" || { echo "Missing $ZIP_FILE"; ls -la; exit 1; }
+          test -f "google-services.json" || { echo "Missing google-services.json in repository root"; exit 1; }
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
           PROJECT_DIR="$(find source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
-          test -n "$PROJECT_DIR"
-          test -f "$PROJECT_DIR/lib/main.dart"
-          test -f "$PROJECT_DIR/assets/ak_logo.png"
+          test -n "$PROJECT_DIR" || { echo "pubspec.yaml not found in ZIP"; exit 1; }
+          test -f "$PROJECT_DIR/lib/main.dart" || { echo "lib/main.dart not found"; exit 1; }
+          test -f "$PROJECT_DIR/assets/ak_logo.png" || { echo "assets/ak_logo.png not found"; exit 1; }
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Create Android Platform
@@ -52,20 +54,91 @@ jobs:
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
             flutter create --platforms=android --project-name ak_electrical_works .
           fi
+          mkdir -p android/app
+          cp "$GITHUB_WORKSPACE/google-services.json" android/app/google-services.json
+
+      - name: Configure Firebase Gradle Plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          app_kts = Path("android/app/build.gradle.kts")
+          settings_kts = Path("android/settings.gradle.kts")
+          app_groovy = Path("android/app/build.gradle")
+          root_groovy = Path("android/build.gradle")
+
+          if app_kts.exists():
+              if not settings_kts.exists():
+                  raise SystemExit("settings.gradle.kts is missing")
+              settings = settings_kts.read_text()
+              plugin_line = '    id("com.google.gms.google-services") version "4.4.2" apply false'
+              if "com.google.gms.google-services" not in settings:
+                  if "plugins {" not in settings:
+                      raise SystemExit("Could not find plugins block in settings.gradle.kts")
+                  settings = settings.replace("plugins {", "plugins {\n" + plugin_line, 1)
+                  settings_kts.write_text(settings)
+
+              app = app_kts.read_text()
+              app_apply = '    id("com.google.gms.google-services")'
+              if "com.google.gms.google-services" not in app:
+                  if "plugins {" not in app:
+                      raise SystemExit("Could not find plugins block in app/build.gradle.kts")
+                  app = app.replace("plugins {", "plugins {\n" + app_apply, 1)
+              import re
+              if re.search(r'applicationId\s*=\s*"[^"]+"', app):
+                  app = re.sub(r'applicationId\s*=\s*"[^"]+"',
+                               'applicationId = "com.example.ak_electrical_works"', app, count=1)
+              else:
+                  raise SystemExit("applicationId not found in app/build.gradle.kts")
+              app_kts.write_text(app)
+
+          elif app_groovy.exists():
+              if not root_groovy.exists():
+                  raise SystemExit("Root android/build.gradle is missing")
+              root = root_groovy.read_text()
+              root_plugin = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
+              if "com.google.gms.google-services" not in root:
+                  if "plugins {" not in root:
+                      raise SystemExit("Could not find plugins block in android/build.gradle")
+                  root = root.replace("plugins {", "plugins {\n" + root_plugin, 1)
+                  root_groovy.write_text(root)
+
+              app = app_groovy.read_text()
+              if "com.google.gms.google-services" not in app:
+                  if "plugins {" not in app:
+                      raise SystemExit("Could not find plugins block in app/build.gradle")
+                  app = app.replace("plugins {",
+                                    "plugins {\n    id 'com.google.gms.google-services'", 1)
+              import re
+              if re.search(r'applicationId\s+["\'][^"\']+["\']', app):
+                  app = re.sub(r'applicationId\s+["\'][^"\']+["\']',
+                               'applicationId "com.example.ak_electrical_works"', app, count=1)
+              else:
+                  raise SystemExit("applicationId not found in app/build.gradle")
+              app_groovy.write_text(app)
+          else:
+              raise SystemExit("Android app Gradle file not found")
+          PY
 
       - name: Get Dependencies
+        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           flutter pub get
 
       - name: Generate Launcher Icon
+        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           dart run flutter_launcher_icons
 
       - name: Build Release APK
+        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"

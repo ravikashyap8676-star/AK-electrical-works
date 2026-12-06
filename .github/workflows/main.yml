@@ -43,7 +43,8 @@ jobs:
           PROJECT_DIR="$(find source -type f -name pubspec.yaml -print -quit | xargs -r dirname)"
           test -n "$PROJECT_DIR" || { echo "pubspec.yaml not found in ZIP"; exit 1; }
           test -f "$PROJECT_DIR/lib/main.dart" || { echo "lib/main.dart not found"; exit 1; }
-          test -f "$PROJECT_DIR/assets/ak_logo.png" || { echo "assets/ak_logo.png not found"; exit 1; }
+          test -f "$PROJECT_DIR/assets/ak_logo.png" || { echo "assets/ak_logo.png not found"; exit 1; }test -f "$GITHUB_WORKSPACE/lib/main.dart"
+          cp "$GITHUB_WORKSPACE/lib/main.dart" "$PROJECT_DIR/lib/main.dart""
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Create Android Platform

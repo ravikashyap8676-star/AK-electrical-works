@@ -5,8 +5,10 @@ on:
   push:
     paths:
       - 'lib/**'
+      - 'assets/**'
       - 'android/**'
       - 'pubspec.yaml'
+      - 'pubspec.lock'
       - '.github/workflows/main.yml'
 
 permissions:
@@ -14,13 +16,15 @@ permissions:
 
 jobs:
   build:
+    name: Build AK Electrical Works APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout Code
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,10 +36,17 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Create Android Platform
+        run: |
+          flutter create --platforms=android --project-name ak_electrical_works .
+
       - name: Install Dependencies
         run: flutter pub get
 
-      - name: Build APK
+      - name: Generate App Launcher Icon
+        run: dart run flutter_launcher_icons
+
+      - name: Build Release APK
         run: flutter build apk --release
 
       - name: Upload APK
@@ -43,4 +54,6 @@ jobs:
         with:
           name: AK-Electrical-Works-APK
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
           

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "43526682078",
+    "project_id": "ak-electrical-works",
+    "storage_bucket": "ak-electrical-works.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:43526682078:android:c51e2e66492119d3e7994f",
+        "android_client_info": {
+          "package_name": "com.example.ak_electrical_works"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDNgqlFz63dp0BLA1brwX8UjboCRg7B_1k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

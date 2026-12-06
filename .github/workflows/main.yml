@@ -169,11 +169,10 @@ jobs:
 
           python3 - <<'PY'
           import json
-          import re
           from pathlib import Path
 
           config = json.loads(Path("android/app/google-services.json").read_text())
-          firebase_packages = {
+          packages = {
               client["client_info"]["android_client_info"]["package_name"]
               for client in config.get("client", [])
               if client.get("client_info", {}).get("android_client_info", {}).get("package_name")
@@ -183,30 +182,33 @@ jobs:
               Path("android/app/build.gradle.kts"),
               Path("android/app/build.gradle"),
           ]
-          app_gradle = next((p for p in gradle_files if p.exists()), None)
+          app_gradle = next((path for path in gradle_files if path.exists()), None)
           if app_gradle is None:
               raise SystemExit("ERROR: Android app Gradle file not found")
 
-          gradle_text = app_gradle.read_text()
-          pattern = r'(applicationId\\s*(?:=\\s*)?)["\\'][^"\\']+["\\']'
-          if not re.search(pattern, gradle_text):
+          app_id_line = next(
+              (line for line in app_gradle.read_text().splitlines() if "applicationId" in line),
+              None
+          )
+          if app_id_line is None or '"' not in app_id_line:
               raise SystemExit("ERROR: applicationId not found in Android app Gradle file")
 
-          if len(firebase_packages) != 1:
+          app_package = app_id_line.split('"')[1]
+
+          if len(packages) != 1:
               raise SystemExit(
-                  "ERROR: Expected exactly one Android package in google-services.json; "
-                  f"found: {sorted(firebase_packages)}"
+                  "ERROR: Expected one Android package in google-services.json; "
+                  f"found: {sorted(packages)}"
               )
 
-          firebase_package = next(iter(firebase_packages))
-          gradle_text = re.sub(
-              pattern,
-              lambda match: match.group(1) + '"' + firebase_package + '"',
-              gradle_text,
-              count=1
-          )
-          app_gradle.write_text(gradle_text)
-          print(f"Android applicationId set to Firebase package: {firebase_package}")
+          firebase_package = next(iter(packages))
+          if app_package != firebase_package:
+              raise SystemExit(
+                  "ERROR: Android applicationId does not match google-services.json. "
+                  f"App: {app_package}; Firebase: {firebase_package}"
+              )
+
+          print(f"Firebase package verified: {app_package}")
           PY
 
       - name: Get Flutter Dependencies

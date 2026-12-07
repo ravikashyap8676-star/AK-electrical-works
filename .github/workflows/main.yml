@@ -10,6 +10,7 @@ on:
       - 'android/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
+      - 'google-services.json'
       - '.github/workflows/main.yml'
 
 permissions:
@@ -37,37 +38,111 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Create Android Platform
+      - name: Validate Project Files
         shell: bash
         run: |
+          set -euo pipefail
+          test -f pubspec.yaml
+          test -f lib/main.dart
+          test -f google-services.json
+          test -f assets/ak_logo.png
+
+      - name: Create Android Platform If Missing
+        shell: bash
+        run: |
+          set -euo pipefail
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            flutter create --platforms=android --project-name ak_electrical_works .
+            flutter create --platforms=android --org com.example --project-name ak_electrical_works .
           fi
 
-      - name: Prepare Logo Asset
+      - name: Install Firebase Configuration
         shell: bash
         run: |
-          if [ ! -f assets/ak_logo.png ]; then
-            mkdir -p assets
-            python3 - <<'PY'
-          import struct
-          import zlib
+          set -euo pipefail
+          mkdir -p android/app
+          cp google-services.json android/app/google-services.json
 
-          def chunk(name, data):
-              body = name + data
-              return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
 
-          raw = b'\x00\xff\x80\x00'
-          png = (
-              b'\x89PNG\r\n\x1a\n'
-              + chunk(b'IHDR', struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-              + chunk(b'IDAT', zlib.compress(raw))
-              + chunk(b'IEND', b'')
-          )
-          with open("assets/ak_logo.png", "wb") as f:
-              f.write(png)
+          data = json.loads(Path("google-services.json").read_text())
+          clients = data.get("client", [])
+
+          expected = "com.example.ak_electrical_works"
+          packages = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in clients
+          ]
+
+          if expected not in packages:
+              raise SystemExit(
+                  f"Firebase package mismatch. Expected {expected}, found {packages}"
+              )
+
+          print("Firebase package verified:", expected)
           PY
-          fi
+
+      - name: Configure Firebase Gradle Plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          settings_kts = Path("android/settings.gradle.kts")
+          settings_groovy = Path("android/settings.gradle")
+          app_kts = Path("android/app/build.gradle.kts")
+          app_groovy = Path("android/app/build.gradle")
+
+          if settings_kts.exists() and app_kts.exists():
+              settings = settings_kts.read_text()
+              app = app_kts.read_text()
+
+              settings_line = '    id("com.google.gms.google-services") version "4.4.2" apply false'
+              app_line = '    id("com.google.gms.google-services")'
+
+          elif settings_groovy.exists() and app_groovy.exists():
+              settings = settings_groovy.read_text()
+              app = app_groovy.read_text()
+
+              settings_line = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
+              app_line = "    id 'com.google.gms.google-services'"
+
+          else:
+              raise SystemExit("Android Gradle settings or app file is missing")
+
+          if "com.google.gms.google-services" not in settings:
+              if not re.search(r'plugins\s*\{', settings):
+                  raise SystemExit("Gradle settings plugins block not found")
+              settings = re.sub(
+                  r'plugins\s*\{',
+                  lambda m: m.group(0) + "\n" + settings_line,
+                  settings,
+                  count=1
+              )
+
+          if "com.google.gms.google-services" not in app:
+              if not re.search(r'plugins\s*\{', app):
+                  raise SystemExit("App Gradle plugins block not found")
+              app = re.sub(
+                  r'plugins\s*\{',
+                  lambda m: m.group(0) + "\n" + app_line,
+                  app,
+                  count=1
+              )
+
+          if settings_kts.exists():
+              settings_kts.write_text(settings)
+              app_kts.write_text(app)
+          else:
+              settings_groovy.write_text(settings)
+              app_groovy.write_text(app)
+
+          print("Firebase Gradle plugin configured successfully")
+          PY
 
       - name: Install Dependencies
         run: flutter pub get
@@ -76,13 +151,17 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Build Release APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk AK-Electrical-Works-Premium.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AK-Electrical-Works-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: AK-Electrical-Works-Premium-APK
+          path: AK-Electrical-Works-Premium.apk
           if-no-files-found: error
           retention-days: 14
           

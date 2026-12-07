@@ -4,24 +4,16 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'lib/**'
-      - 'assets/**'
-      - 'android/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      - 'google-services.json'
-      - '*.zip'
-      - '.github/workflows/main.yml'
+      - 'AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build AK Electrical Works APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -38,214 +30,48 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Validate Project Files
+      - name: Extract Flutter Project
         shell: bash
         run: |
           set -euo pipefail
-          test -f pubspec.yaml
-          test -f lib/main.dart
-          test -f google-services.json
-          echo "Flutter project files found"
-
-      - name: Prepare Logo Asset
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p assets
-
-          if [ ! -f assets/ak_logo.png ]; then
-            python3 - <<'PY'
-          import glob
-          import zipfile
-          import os
-          import struct
-          import zlib
-
-          found = False
-
-          for archive in glob.glob("*.zip"):
-              try:
-                  with zipfile.ZipFile(archive) as z:
-                      matches = [
-                          n for n in z.namelist()
-                          if n.endswith("assets/ak_logo.png")
-                      ]
-                      if matches:
-                          with open("assets/ak_logo.png", "wb") as f:
-                              f.write(z.read(matches[0]))
-                          print("Logo extracted from", archive)
-                          found = True
-                          break
-              except Exception:
-                  pass
-
-          if not found:
-              def chunk(name, data):
-                  body = name + data
-                  return (
-                      struct.pack(">I", len(data)) +
-                      body +
-                      struct.pack(">I", zlib.crc32(body) & 0xffffffff)
-                  )
-
-              raw = b'\x00\xff\x80\x00'
-              png = (
-                  b'\x89PNG\r\n\x1a\n'
-                  + chunk(b'IHDR', struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-                  + chunk(b'IDAT', zlib.compress(raw))
-                  + chunk(b'IEND', b'')
-              )
-
-              with open("assets/ak_logo.png", "wb") as f:
-                  f.write(png)
-
-              open(".ak_logo_fallback", "w").close()
-              print("Temporary fallback logo created")
-          PY
-          fi
+          ZIP_FILE="AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip"
+          test -f "$ZIP_FILE" || { echo "ERROR: $ZIP_FILE missing from repository root"; exit 1; }
+          rm -rf source
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+          PUBSPEC_PATH="$(find source -type f -name pubspec.yaml -print -quit)"
+          test -n "$PUBSPEC_PATH" || { echo "ERROR: pubspec.yaml not found"; exit 1; }
+          PROJECT_DIR="$(dirname "$PUBSPEC_PATH")"
+          test -f "$PROJECT_DIR/lib/main.dart"
+          test -f "$PROJECT_DIR/assets/ak_logo.png"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Create Android Platform
         shell: bash
         run: |
           set -euo pipefail
-
+          cd "$PROJECT_DIR"
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            flutter create --platforms=android --org com.example --project-name ak_electrical_works .
+            flutter create --platforms=android --project-name ak_electrical_works .
           fi
 
-      - name: Install Firebase Configuration
+      - name: Get Dependencies and Generate App Icon
         shell: bash
         run: |
           set -euo pipefail
-
-          mkdir -p android/app
-          cp google-services.json android/app/google-services.json
-
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("google-services.json").read_text())
-          expected = "com.example.ak_electrical_works"
-
-          packages = [
-              c.get("client_info", {})
-               .get("android_client_info", {})
-               .get("package_name")
-              for c in data.get("client", [])
-          ]
-
-          if expected not in packages:
-              raise SystemExit(
-                  f"Firebase package mismatch: {packages}"
-              )
-
-          print("Firebase package verified")
-          PY
-
-      - name: Configure Firebase Gradle Plugin
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          settings_kts = Path("android/settings.gradle.kts")
-          settings_groovy = Path("android/settings.gradle")
-          app_kts = Path("android/app/build.gradle.kts")
-          app_groovy = Path("android/app/build.gradle")
-
-          if settings_kts.exists() and app_kts.exists():
-              settings_file = settings_kts
-              app_file = app_kts
-              settings_line = '    id("com.google.gms.google-services") version "4.4.2" apply false'
-              app_line = '    id("com.google.gms.google-services")'
-
-          elif settings_groovy.exists() and app_groovy.exists():
-              settings_file = settings_groovy
-              app_file = app_groovy
-              settings_line = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
-              app_line = "    id 'com.google.gms.google-services'"
-
-          else:
-              raise SystemExit("Android Gradle files not found")
-
-          settings = settings_file.read_text()
-          app = app_file.read_text()
-
-          if "com.google.gms.google-services" not in settings:
-              if not re.search(r'plugins\s*\{', settings):
-                  raise SystemExit("Settings plugins block missing")
-
-              settings = re.sub(
-                  r'plugins\s*\{',
-                  lambda m: m.group(0) + "\n" + settings_line,
-                  settings,
-                  count=1
-              )
-
-          if "com.google.gms.google-services" not in app:
-              if not re.search(r'plugins\s*\{', app):
-                  raise SystemExit("App plugins block missing")
-
-              app = re.sub(
-                  r'plugins\s*\{',
-                  lambda m: m.group(0) + "\n" + app_line,
-                  app,
-                  count=1
-              )
-
-          if app_file == app_kts:
-              app = re.sub(
-                  r'applicationId\s*=\s*"[^"]+"',
-                  'applicationId = "com.example.ak_electrical_works"',
-                  app,
-                  count=1
-              )
-              if 'applicationId = "com.example.ak_electrical_works"' not in app:
-                  raise SystemExit("Application ID not found")
-          else:
-              app = re.sub(
-                  r'applicationId\s+["\'][^"\']+["\']',
-                  'applicationId "com.example.ak_electrical_works"',
-                  app,
-                  count=1
-              )
-              if 'applicationId "com.example.ak_electrical_works"' not in app:
-                  raise SystemExit("Application ID not found")
-
-          settings_file.write_text(settings)
-          app_file.write_text(app)
-
-          print("Firebase Gradle plugin configured")
-          PY
-
-      - name: Install Dependencies
-        run: flutter pub get
-
-      - name: Generate App Launcher Icon
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ -f .ak_logo_fallback ]; then
-            echo "No original logo found; keeping existing launcher icon"
-          else
-            dart run flutter_launcher_icons
-          fi
+          cd "$PROJECT_DIR"
+          flutter pub get
+          dart run flutter_launcher_icons
 
       - name: Build Release APK
         shell: bash
         run: |
           set -euo pipefail
+          cd "$PROJECT_DIR"
           flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/AK-Electrical-Works-Premium.apk"
 
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            AK-Electrical-Works-Premium.apk
-
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AK-Electrical-Works-Premium-APK

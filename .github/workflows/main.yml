@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip'
+      - 'AK_ELECTRICAL_WORKS_PREMIUM_1_2(2).zip'
       - '.github/workflows/**'
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE="AK_ELECTRICAL_WORKS_PREMIUM_1_2.zip"
+          ZIP_FILE="AK_ELECTRICAL_WORKS_PREMIUM_1_2(2).zip"
           test -f "$ZIP_FILE" || { echo "ERROR: $ZIP_FILE missing from repository root"; exit 1; }
           rm -rf source
           mkdir -p source

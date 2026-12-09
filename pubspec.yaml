@@ -1,3 +1,4 @@
+
 name: ak_electrical_works
 description: AK Electrical Works mobile parts and repair shop app
 publish_to: none
@@ -11,6 +12,10 @@ dependencies:
     sdk: flutter
   shared_preferences: ^2.3.2
   share_plus: ^10.1.4
+
+  firebase_core: ^4.4.0
+  firebase_auth: ^6.1.4
+  cloud_firestore: ^6.1.2
 
 dev_dependencies:
   flutter_test:
@@ -28,3 +33,4 @@ flutter_launcher_icons:
   image_path: assets/ak_logo.png
   adaptive_icon_background: "#111111"
   adaptive_icon_foreground: assets/ak_logo.png
+  

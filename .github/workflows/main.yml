@@ -1,10 +1,11 @@
+
 name: AK Electrical Works Firebase APK Build
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'AK_ELECTRICAL_WORKS_FIREBASE_READY.zip'
+      - 'AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip'
       - 'google-services.json'
       - '.github/workflows/main.yml'
 
@@ -15,6 +16,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,11 +37,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f AK_ELECTRICAL_WORKS_FIREBASE_READY.zip
+          test -f AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip
           test -f google-services.json
           rm -rf source
           mkdir -p source
-          unzip -q AK_ELECTRICAL_WORKS_FIREBASE_READY.zip -d source
+          unzip -q AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip -d source
           test -f source/pubspec.yaml
           test -f source/lib/main.dart
           test -f source/assets/ak_logo.png
@@ -141,4 +143,3 @@ jobs:
           path: AK-Electrical-Works-Firebase.apk
           if-no-files-found: error
           retention-days: 14
-          

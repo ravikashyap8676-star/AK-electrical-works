@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'AK_ELECTRICAL_WORKS_WEBSITE_CART_UPDATE.zip'
+      - 'AK_ELECTRICAL_WORKS_WEBSITE(2).zip'
       - '.github/workflows/deploy-website.yml'
   workflow_dispatch:
 
@@ -30,10 +30,11 @@ jobs:
       - name: Prepare website files
         run: |
           set -euo pipefail
-          test -f AK_ELECTRICAL_WORKS_WEBSITE_CART_UPDATE.zip
+          ZIP_FILE='AK_ELECTRICAL_WORKS_WEBSITE(2).zip'
+          test -f "$ZIP_FILE"
           rm -rf public
           mkdir -p public
-          unzip -q AK_ELECTRICAL_WORKS_WEBSITE_CART_UPDATE.zip -d public
+          unzip -q "$ZIP_FILE" -d public
           test -f public/index.html
           test -f public/style.css
           test -f public/app.js

@@ -1,257 +1,98 @@
-YAML
 
-name: AK Electrical Works APK Build
+name: Deploy AK Electrical Works Website
 
 on:
-  workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
-      - 'lib/**'
-      - 'assets/**'
-      - 'android/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      - 'google-services.json'
-      - '*.zip'
-      - '.github/workflows/main.yml'
+      - 'AK_ELECTRICAL_WORKS_WEBSITE*.zip'
+      - '.github/workflows/deploy-website.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build AK Electrical Works APK
+  deploy:
+    name: Deploy AK Electrical Works Website
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Validate Project Files
+      - name: Find Website ZIP
         shell: bash
         run: |
           set -euo pipefail
-          test -f pubspec.yaml
-          test -f lib/main.dart
-          test -f google-services.json
-          echo "Flutter project files found"
 
-      - name: Prepare Logo Asset
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p assets
+          ZIP_FILE="$(find . -maxdepth 1 -type f \
+            -iname 'AK_ELECTRICAL_WORKS_WEBSITE*.zip' \
+            -printf '%f\n' | sort -V | tail -n 1)"
 
-          if [ ! -f assets/ak_logo.png ]; then
-            python3 - <<'PY'
-          import glob
-          import zipfile
-          import os
-          import struct
-          import zlib
-
-          found = False
-
-          for archive in glob.glob("*.zip"):
-              try:
-                  with zipfile.ZipFile(archive) as z:
-                      matches = [
-                          n for n in z.namelist()
-                          if n.endswith("assets/ak_logo.png")
-                      ]
-                      if matches:
-                          with open("assets/ak_logo.png", "wb") as f:
-                              f.write(z.read(matches[0]))
-                          print("Logo extracted from", archive)
-                          found = True
-                          break
-              except Exception:
-                  pass
-
-          if not found:
-              def chunk(name, data):
-                  body = name + data
-                  return (
-                      struct.pack(">I", len(data)) +
-                      body +
-                      struct.pack(">I", zlib.crc32(body) & 0xffffffff)
-                  )
-
-              raw = b'\x00\xff\x80\x00'
-              png = (
-                  b'\x89PNG\r\n\x1a\n'
-                  + chunk(b'IHDR', struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
-                  + chunk(b'IDAT', zlib.compress(raw))
-                  + chunk(b'IEND', b'')
-              )
-
-              with open("assets/ak_logo.png", "wb") as f:
-                  f.write(png)
-
-              open(".ak_logo_fallback", "w").close()
-              print("Temporary fallback logo created")
-          PY
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Website ZIP not found"
+            ls -la
+            exit 1
           fi
 
-      - name: Create Android Platform
+          echo "WEBSITE_ZIP=$ZIP_FILE" >> "$GITHUB_ENV"
+          echo "Found website: $ZIP_FILE"
+
+      - name: Extract Website Files
         shell: bash
         run: |
           set -euo pipefail
 
-          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
-            flutter create --platforms=android --org com.example --project-name ak_electrical_works .
+          rm -rf extracted public
+          mkdir -p extracted public
+
+          unzip -q "$WEBSITE_ZIP" -d extracted
+
+          INDEX_FILE="$(find extracted -type f \
+            -name index.html -print -quit)"
+
+          if [ -z "$INDEX_FILE" ]; then
+            echo "ERROR: index.html not found"
+            exit 1
           fi
 
-      - name: Install Firebase Configuration
-        shell: bash
-        run: |
-          set -euo pipefail
+          SITE_DIR="$(dirname "$INDEX_FILE")"
 
-          mkdir -p android/app
-          cp google-services.json android/app/google-services.json
+          cp -a "$SITE_DIR/." public/
 
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
+          test -f public/index.html
+          test -f public/style.css
+          test -f public/app.js
+          test -d public/images
 
-          data = json.loads(Path("google-services.json").read_text())
-          expected = "com.example.ak_electrical_works"
+          echo "Website files prepared successfully"
 
-          packages = [
-              c.get("client_info", {})
-               .get("android_client_info", {})
-               .get("package_name")
-              for c in data.get("client", [])
-          ]
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
 
-          if expected not in packages:
-              raise SystemExit(
-                  f"Firebase package mismatch: {packages}"
-              )
-
-          print("Firebase package verified")
-          PY
-
-      - name: Configure Firebase Gradle Plugin
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          settings_kts = Path("android/settings.gradle.kts")
-          settings_groovy = Path("android/settings.gradle")
-          app_kts = Path("android/app/build.gradle.kts")
-          app_groovy = Path("android/app/build.gradle")
-
-          if settings_kts.exists() and app_kts.exists():
-              settings_file = settings_kts
-              app_file = app_kts
-              settings_line = '    id("com.google.gms.google-services") version "4.4.2" apply false'
-              app_line = '    id("com.google.gms.google-services")'
-
-          elif settings_groovy.exists() and app_groovy.exists():
-              settings_file = settings_groovy
-              app_file = app_groovy
-              settings_line = "    id 'com.google.gms.google-services' version '4.4.2' apply false"
-              app_line = "    id 'com.google.gms.google-services'"
-
-          else:
-              raise SystemExit("Android Gradle files not found")
-
-          settings = settings_file.read_text()
-          app = app_file.read_text()
-
-          if "com.google.gms.google-services" not in settings:
-              if not re.search(r'plugins\s*\{', settings):
-                  raise SystemExit("Settings plugins block missing")
-
-              settings = re.sub(
-                  r'plugins\s*\{',
-                  lambda m: m.group(0) + "\n" + settings_line,
-                  settings,
-                  count=1
-              )
-
-          if "com.google.gms.google-services" not in app:
-              if not re.search(r'plugins\s*\{', app):
-                  raise SystemExit("App plugins block missing")
-
-              app = re.sub(
-                  r'plugins\s*\{',
-                  lambda m: m.group(0) + "\n" + app_line,
-                  app,
-                  count=1
-              )
-
-          if app_file == app_kts:
-              app = re.sub(
-                  r'applicationId\s*=\s*"[^"]+"',
-                  'applicationId = "com.example.ak_electrical_works"',
-                  app,
-                  count=1
-              )
-              if 'applicationId = "com.example.ak_electrical_works"' not in app:
-                  raise SystemExit("Application ID not found")
-          else:
-              app = re.sub(
-                  r'applicationId\s+["\'][^"\']+["\']',
-                  'applicationId "com.example.ak_electrical_works"',
-                  app,
-                  count=1
-              )
-              if 'applicationId "com.example.ak_electrical_works"' not in app:
-                  raise SystemExit("Application ID not found")
-
-          settings_file.write_text(settings)
-          app_file.write_text(app)
-
-          print("Firebase Gradle plugin configured")
-          PY
-
-      - name: Install Dependencies
-        run: flutter pub get
-
-      - name: Generate App Launcher Icon
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ -f .ak_logo_fallback ]; then
-            echo "No original logo found; keeping existing launcher icon"
-          else
-            dart run flutter_launcher_icons
-          fi
-
-      - name: Build Release APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          flutter build apk --release
-
-          cp build/app/outputs/flutter-apk/app-release.apk \
-            AK-Electrical-Works-Premium.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Upload Website Artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: AK-Electrical-Works-Premium-APK
-          path: AK-Electrical-Works-Premium.apk
-          if-no-files-found: error
-          retention-days: 14
-          
+          path: public
+
+      - name: Deploy Website
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Show Website URL
+        run: |
+          echo "Website deployed successfully!"
+          echo "${{ steps.deployment.outputs.page_url }}"

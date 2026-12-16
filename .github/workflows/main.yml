@@ -1,4 +1,3 @@
-
 name: AK Electrical Works Firebase APK Build
 
 on:
@@ -7,6 +6,8 @@ on:
     paths:
       - 'AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip'
       - 'google-services.json'
+      - 'lib/**'
+      - 'pubspec.yaml'
       - '.github/workflows/main.yml'
 
 permissions:
@@ -33,18 +34,20 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Extract source project
+      - name: Extract source project and apply latest main.dart
         shell: bash
         run: |
           set -euo pipefail
           test -f AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip
           test -f google-services.json
+          test -f lib/main.dart
           rm -rf source
           mkdir -p source
           unzip -q AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip -d source
           test -f source/pubspec.yaml
           test -f source/lib/main.dart
           test -f source/assets/ak_logo.png
+          cp lib/main.dart source/lib/main.dart
           echo "PROJECT_DIR=source" >> "$GITHUB_ENV"
 
       - name: Create Android platform if missing
@@ -54,7 +57,6 @@ jobs:
           cd "$PROJECT_DIR"
           if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
             flutter create --platforms=android --project-name ak_electrical_works .
-            mkdir -p android/app
           fi
           mkdir -p android/app
           cp "$GITHUB_WORKSPACE/google-services.json" android/app/google-services.json
@@ -67,30 +69,52 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+
           settings_kts = Path('android/settings.gradle.kts')
           settings_groovy = Path('android/settings.gradle')
           app_kts = Path('android/app/build.gradle.kts')
           app_groovy = Path('android/app/build.gradle')
           plugin_id = 'com.google.gms.google-services'
+
           if settings_kts.exists():
               s = settings_kts.read_text()
               if plugin_id not in s:
-                  s = re.sub(r'(plugins\s*\{)', r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false', s, count=1)
+                  s = re.sub(
+                      r'(plugins\s*\{)',
+                      r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false',
+                      s,
+                      count=1,
+                  )
                   settings_kts.write_text(s)
               if app_kts.exists():
                   a = app_kts.read_text()
                   if plugin_id not in a:
-                      a = re.sub(r'(plugins\s*\{)', r'\1\n    id("com.google.gms.google-services")', a, count=1)
+                      a = re.sub(
+                          r'(plugins\s*\{)',
+                          r'\1\n    id("com.google.gms.google-services")',
+                          a,
+                          count=1,
+                      )
                       app_kts.write_text(a)
           elif settings_groovy.exists():
               s = settings_groovy.read_text()
               if plugin_id not in s:
-                  s = re.sub(r'(plugins\s*\{)', r'\1\n    id "com.google.gms.google-services" version "4.4.2" apply false', s, count=1)
+                  s = re.sub(
+                      r'(plugins\s*\{)',
+                      r'\1\n    id "com.google.gms.google-services" version "4.4.2" apply false',
+                      s,
+                      count=1,
+                  )
                   settings_groovy.write_text(s)
               if app_groovy.exists():
                   a = app_groovy.read_text()
                   if plugin_id not in a:
-                      a = re.sub(r'(plugins\s*\{)', r'\1\n    id "com.google.gms.google-services"', a, count=1)
+                      a = re.sub(
+                          r'(plugins\s*\{)',
+                          r'\1\n    id "com.google.gms.google-services"',
+                          a,
+                          count=1,
+                      )
                       app_groovy.write_text(a)
           else:
               raise SystemExit('Android Gradle settings file not found')
@@ -102,27 +126,47 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
           python3 - <<'PY'
-          import json, re
+          import json
+          import re
           from pathlib import Path
+
           config = json.loads(Path('android/app/google-services.json').read_text())
-          packages = {c['client_info']['android_client_info']['package_name'] for c in config.get('client', []) if c.get('client_info', {}).get('android_client_info', {}).get('package_name')}
+          packages = {
+              c['client_info']['android_client_info']['package_name']
+              for c in config.get('client', [])
+              if c.get('client_info', {}).get('android_client_info', {}).get('package_name')
+          }
           if len(packages) != 1:
-              raise SystemExit(f'Expected one Firebase Android package, found: {sorted(packages)}')
+              raise SystemExit(
+                  f'Expected one Firebase Android package, found: {sorted(packages)}'
+              )
+
           package = next(iter(packages))
-          candidates = [Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')]
+          candidates = [
+              Path('android/app/build.gradle.kts'),
+              Path('android/app/build.gradle'),
+          ]
           gradle = next((p for p in candidates if p.exists()), None)
           if gradle is None:
               raise SystemExit('Android app Gradle file not found')
+
           source = gradle.read_text()
           pattern = r'(applicationId\s*(?:=\s*)?["\'])[^"\']+(["\'])'
-          updated, count = re.subn(pattern, lambda m: m.group(1) + package + m.group(2), source, count=1)
+          updated, count = re.subn(
+              pattern,
+              lambda m: m.group(1) + package + m.group(2),
+              source,
+              count=1,
+          )
           if count != 1:
               raise SystemExit('Could not locate applicationId in app Gradle file')
+
           gradle.write_text(updated)
           print(f'Firebase Android package matched: {package}')
           PY
 
-      - name: Resolve dependencies
+      - name: Resolve dependencies and generate launcher icons
+        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
@@ -130,6 +174,7 @@ jobs:
           dart run flutter_launcher_icons
 
       - name: Build release APK
+        shell: bash
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"

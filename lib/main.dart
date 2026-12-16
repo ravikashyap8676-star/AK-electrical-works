@@ -37,8 +37,8 @@ class Product {
   final String name;
   final String model;
   final String category;
-  final double price;
-  final int stock;
+  final double? price;
+  final int? stock;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
@@ -55,8 +55,8 @@ class Product {
       name: (json['name'] ?? '').toString(),
       model: (json['model'] ?? '').toString(),
       category: (json['category'] ?? 'Accessories').toString(),
-      price: (json['price'] as num?)?.toDouble() ?? 0,
-      stock: (json['stock'] as num?)?.toInt() ?? 0,
+      price: (json['price'] as num?)?.toDouble(),
+      stock: (json['stock'] as num?)?.toInt(),
     );
   }
 
@@ -241,8 +241,9 @@ class _StoreHomeState extends State<StoreHome> {
           if (i >= 0) {
             final add = type == 'Order In' || type == 'Purchase' || type == 'Sales Return';
             final remove = type == 'Order Out' || type == 'Sale' || type == 'Purchase Return';
-            final next = products[i].stock + (add ? q : (remove ? -q : 0));
-            if (next < 0) { _message('Not enough stock. Available: ${products[i].stock}'); return; }
+            final currentStock = products[i].stock ?? 0;
+            final next = currentStock + (add ? q : (remove ? -q : 0));
+            if (next < 0) { _message('Not enough stock. Available: $currentStock'); return; }
             products[i] = products[i].copyWith(stock: next); await _saveProducts();
           }
         }
@@ -254,16 +255,90 @@ class _StoreHomeState extends State<StoreHome> {
   }
 
   Future<void> _addWarranty() async {
-    final customer = TextEditingController(); final phone = TextEditingController(); final product = TextEditingController(); final serial = TextEditingController();
+    final customer = TextEditingController();
+    final phone = TextEditingController();
+    final product = TextEditingController();
+    final serial = TextEditingController();
     String period = '6 Months';
-    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(title: const Text('Warranty Registration'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      TextField(controller: customer, decoration: const InputDecoration(labelText: 'Customer name')),
-      TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number')),
-      TextField(controller: product, decoration: const InputDecoration(labelText: 'Product / Model')),
-      TextField(controller: serial, decoration: const InputDecoration(labelText: 'Bill / Serial number')),
-      DropdownButtonFormField<String>(value: period, decoration: const InputDecoration(labelText: 'Warranty'), items: const [DropdownMenuItem(value: '3 Months', child: Text('3 Months')), DropdownMenuItem(value: '6 Months', child: Text('6 Months'))], onChanged: (v) => refresh(() => period = v ?? '6 Months')),
-    ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), FilledButton(onPressed: () async { if (customer.text.trim().isEmpty || product.text.trim().isEmpty) { _message('Customer and product are required.'); return; } warranties.insert(0, {'customer': customer.text.trim(), 'phone': phone.text.trim(), 'product': product.text.trim(), 'serial': serial.text.trim(), 'period': period, 'date': DateTime.now().toIso8601String()}); await _saveBusinessRecords(); if (mounted) { setState(() {}); Navigator.pop(ctx); } }, child: const Text('Save Warranty'))])));
-    customer.dispose(); phone.dispose(); product.dispose(); serial.dispose();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('Warranty Registration'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                TextField(
+                  controller: customer,
+                  decoration: const InputDecoration(labelText: 'Customer name'),
+                ),
+                TextField(
+                  controller: phone,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone number'),
+                ),
+                TextField(
+                  controller: product,
+                  decoration: const InputDecoration(labelText: 'Product / Model'),
+                ),
+                TextField(
+                  controller: serial,
+                  decoration: const InputDecoration(labelText: 'Bill / Serial number'),
+                ),
+                DropdownButtonFormField<String>(
+                  value: period,
+                  decoration: const InputDecoration(labelText: 'Warranty'),
+                  items: const <DropdownMenuItem<String>>[
+                    DropdownMenuItem(value: '3 Months', child: Text('3 Months')),
+                    DropdownMenuItem(value: '6 Months', child: Text('6 Months')),
+                  ],
+                  onChanged: (value) =>
+                      refresh(() => period = value ?? '6 Months'),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (customer.text.trim().isEmpty ||
+                    product.text.trim().isEmpty) {
+                  _message('Customer and product are required.');
+                  return;
+                }
+
+                warranties.insert(0, <String, dynamic>{
+                  'customer': customer.text.trim(),
+                  'phone': phone.text.trim(),
+                  'product': product.text.trim(),
+                  'serial': serial.text.trim(),
+                  'period': period,
+                  'date': DateTime.now().toIso8601String(),
+                });
+
+                await _saveBusinessRecords();
+                if (mounted) {
+                  setState(() {});
+                  Navigator.pop(ctx);
+                }
+              },
+              child: const Text('Save Warranty'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    customer.dispose();
+    phone.dispose();
+    product.dispose();
+    serial.dispose();
   }
 
   Future<void> _shareBackup() async {
@@ -648,10 +723,10 @@ class _StoreHomeState extends State<StoreHome> {
     final TextEditingController modelController =
         TextEditingController(text: product?.model ?? '');
     final TextEditingController priceController = TextEditingController(
-      text: product == null ? '0' : product.price.toStringAsFixed(0),
+      text: product?.price?.toStringAsFixed(0) ?? '',
     );
     final TextEditingController stockController = TextEditingController(
-      text: (product?.stock ?? 0).toString(),
+      text: product?.stock?.toString() ?? '',
     );
     String category = product?.category ?? 'Displays';
     String? errorMessage;
@@ -703,28 +778,32 @@ class _StoreHomeState extends State<StoreHome> {
                   },
                 ),
                 const SizedBox(height: 10),
-                // New products do not require price or quantity.
-                // Owner can fill both later by editing the product.
-                if (product != null && isOwner) ...<Widget>[
+                // Owner can enter price and quantity while creating OR editing.
+                // Staff can create a product record, but never sees these fields.
+                if (isOwner) ...<Widget>[
                   TextField(
                     controller: priceController,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration:
-                        const InputDecoration(labelText: 'Selling price (₹)'),
+                    decoration: const InputDecoration(
+                      labelText: 'Selling price (₹) — Owner only',
+                      hintText: 'Enter selling price',
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: stockController,
                     keyboardType: TextInputType.number,
-                    decoration:
-                        const InputDecoration(labelText: 'Stock quantity'),
+                    decoration: const InputDecoration(
+                      labelText: 'Stock quantity — Owner only',
+                      hintText: 'Enter quantity',
+                    ),
                   ),
-                ] else if (product == null) ...<Widget>[
+                ] else ...<Widget>[
                   const Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'Price and quantity can be added later by the Owner.',
+                      'Price and quantity are managed by the Owner.',
                       style: TextStyle(color: Colors.orangeAccent),
                     ),
                   ),
@@ -751,28 +830,32 @@ class _StoreHomeState extends State<StoreHome> {
               ),
               onPressed: () async {
                 final String name = nameController.text.trim();
-                // Blank price/stock fields are treated as zero.
+                // Empty values stay unset (null), never silently become zero.
+                final String priceText = priceController.text.trim();
+                final String stockText = stockController.text.trim();
                 final double? price = !isOwner
-                    ? 0
-                    : (priceController.text.trim().isEmpty
-                        ? 0
-                        : double.tryParse(priceController.text.trim()));
-                final int? stock = stockController.text.trim().isEmpty
-                    ? 0
-                    : int.tryParse(stockController.text.trim());
+                    ? product?.price
+                    : (priceText.isEmpty
+                        ? product?.price
+                        : double.tryParse(priceText));
+                final int? stock = !isOwner
+                    ? product?.stock
+                    : (stockText.isEmpty
+                        ? product?.stock
+                        : int.tryParse(stockText));
 
                 if (name.isEmpty) {
                   refreshDialog(
                       () => errorMessage = 'Please enter product name.');
                   return;
                 }
-                if (product != null && isOwner &&
+                if (isOwner && priceText.isNotEmpty &&
                     (price == null || price < 0)) {
                   refreshDialog(
                       () => errorMessage = 'Enter a valid selling price.');
                   return;
                 }
-                if (product != null && isOwner &&
+                if (isOwner && stockText.isNotEmpty &&
                     (stock == null || stock < 0)) {
                   refreshDialog(
                       () => errorMessage = 'Enter a valid stock quantity.');
@@ -785,8 +868,8 @@ class _StoreHomeState extends State<StoreHome> {
                     name: name,
                     model: modelController.text.trim(),
                     category: category,
-                    price: 0,
-                    stock: 0,
+                    price: isOwner ? price : null,
+                    stock: isOwner ? stock : null,
                   ));
                 } else {
                   final int index = products.indexWhere(
@@ -1003,12 +1086,14 @@ class _StoreHomeState extends State<StoreHome> {
                     Text('Model: ${product.model}',
                         style: const TextStyle(color: Colors.white70)),
                   Text(
-                    '${product.category} • Stock: ${product.stock}',
+                    '${product.category} • Stock: ${product.stock?.toString() ?? 'Not set'}',
                     style: const TextStyle(color: Colors.white70),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '₹${product.price.toStringAsFixed(0)}',
+                    product.price == null
+                        ? 'Price not set'
+                        : '₹${product.price!.toStringAsFixed(0)}',
                     style: const TextStyle(
                       color: orange,
                       fontSize: 17,

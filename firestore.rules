@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner() {
+      return signedIn() && request.auth.uid == "8efOH2gnNhYAFJgGHFLboQkOKYN2";
+    }
+    function isStaff() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "staff";
+    }
+    function canManageCatalog() { return isOwner() || isStaff(); }
+
+    match /products/{productId} {
+      allow read: if resource.data.active == true || canManageCatalog();
+      allow create: if canManageCatalog()
+        && (!('price' in request.resource.data) || isOwner());
+      allow update: if canManageCatalog()
+        && (isOwner() || request.resource.data.price == resource.data.price);
+      allow delete: if isOwner();
+    }
+    match /users/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isOwner());
+      allow create, update, delete: if isOwner();
+    }
+  }
+}

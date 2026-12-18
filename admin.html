@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>AK ELECTRICAL WORKS | Admin</title>
+<link rel="stylesheet" href="admin.css">
+</head><body>
+<header><div class="brand">⚡ AK ELECTRICAL WORKS <small>Owner & Staff Admin</small></div><a href="index.html">View Website</a></header>
+<main>
+<section id="loginCard" class="card login">
+<h1>Admin Login</h1><p>Sign in with an account created in Firebase Authentication.</p>
+<label>Email<input id="email" type="email" autocomplete="username" required></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+<button id="loginBtn">Sign in</button><p id="loginMsg" class="msg"></p>
+</section>
+<section id="dashboard" hidden>
+<div class="welcome"><div><p class="eyebrow">PRODUCT MANAGEMENT</p><h1>Product Catalogue</h1><p id="roleLabel">Signed in</p></div><button id="logoutBtn" class="secondary">Sign out</button></div>
+<div class="grid">
+<form id="productForm" class="card">
+<h2 id="formTitle">Add product</h2>
+<input id="productId" type="hidden">
+<label>Product name<input id="productName" required maxlength="100" placeholder="e.g. Samsung A15 Display"></label>
+<label>Category<select id="productCategory"><option>Displays</option><option>Accessories</option><option>Covers</option><option>Charging Parts</option><option>Other</option></select></label>
+<label>Model / description<textarea id="productDescription" rows="2" placeholder="Compatible models and details"></textarea></label>
+<label>Price (Owner only)<input id="productPrice" type="number" min="0" step="0.01" placeholder="Optional internal price"></label>
+<label>Product photo<input id="productImage" type="file" accept="image/*"></label>
+<label class="check"><input id="productActive" type="checkbox" checked> Show on public website</label>
+<button id="saveBtn" type="submit">Save product</button><button id="resetBtn" type="button" class="secondary">Clear form</button>
+<p id="formMsg" class="msg"></p>
+</form>
+<section id="bulkImportCard" class="card" hidden>
+<h2>Bulk Import · Owner only</h2>
+<p>Upload the supplied JSON file, review the 760 products, then import. Existing product IDs are skipped. Selling prices are not imported.</p>
+<label>Import file<input id="bulkFile" type="file" accept=".json,application/json"></label>
+<p id="bulkPreview" class="msg">No file selected.</p>
+<button id="bulkImportBtn" type="button" disabled>Import new products</button>
+<p id="bulkMsg" class="msg"></p>
+</section>
+<section class="card">
+<h2>Products</h2><input id="filter" placeholder="Search products...">
+<div id="productList" class="product-list"><p>Loading products…</p></div>
+</section>
+</div>
+</section>
+</main>
+<footer>AK ELECTRICAL WORKS · Product prices are not displayed publicly.</footer>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
+<script src="firebase-config.js"></script><script src="admin.js"></script>
+</body></html>

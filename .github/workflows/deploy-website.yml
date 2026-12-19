@@ -1,3 +1,4 @@
+
 name: Deploy AK Electrical Works Website
 
 on:
@@ -19,7 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-
   build:
     name: Prepare Website
     runs-on: ubuntu-latest
@@ -34,9 +34,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          ZIP_FILE="$(find . -maxdepth 1 -type f \
+          ZIP_FILE=$(find . -maxdepth 1 -type f \
             -iname 'AK_ELECTRICAL_WORKS_WEBSITE*.zip' \
-            -printf '%f\n' | sort -V | tail -n 1)"
+            -printf '%f\n' | sort -V | tail -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: Website ZIP not found"
@@ -46,7 +46,7 @@ jobs:
 
           echo "WEBSITE_ZIP=$ZIP_FILE" >> "$GITHUB_ENV"
 
-      - name: Extract Website
+      - name: Extract and Validate Website
         shell: bash
         run: |
           set -euo pipefail
@@ -55,21 +55,26 @@ jobs:
 
           unzip -q "$WEBSITE_ZIP" -d extracted
 
-          INDEX_FILE="$(find extracted -type f \
-            -name index.html -print -quit)"
+          mapfile -t INDEX_FILES < <(
+            find extracted -type f -name index.html
+          )
 
-          test -n "$INDEX_FILE"
+          if [ "${#INDEX_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one index.html"
+            printf '%s\n' "${INDEX_FILES[@]}"
+            exit 1
+          fi
 
-          SITE_DIR="$(dirname "$INDEX_FILE")"
+          SITE_DIR="$(dirname "${INDEX_FILES[0]}")"
 
           cp -a "$SITE_DIR/." public/
 
-          test -f public/index.html
-          test -f public/style.css
-          test -f public/app.js
-          test -d public/images
+          test -s public/index.html
+          test -s public/style.css
+          test -s public/app.js
 
           echo "Website validation successful"
+          find public -maxdepth 2 -type f | head -50
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

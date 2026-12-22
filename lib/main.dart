@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -127,6 +128,9 @@ class _StoreHomeState extends State<StoreHome> {
   bool isStaff = false;
   bool loading = true;
   bool cloudBusy = false;
+  bool _cloudBackupReady = false;
+  bool _autoBackupRunning = false;
+  Timer? _cloudBackupTimer;
   String cloudStatus = 'Cloud backup not connected';
   String language = 'English';
   String selectedCategory = 'All Parts';
@@ -172,6 +176,7 @@ class _StoreHomeState extends State<StoreHome> {
   void dispose() {
     homeSearch.dispose();
     shopSearch.dispose();
+    _cloudBackupTimer?.cancel();
     super.dispose();
   }
 
@@ -207,7 +212,7 @@ class _StoreHomeState extends State<StoreHome> {
       // Local data is retained if the device is offline or Firestore is unavailable.
       try {
         final snap = await FirebaseFirestore.instance
-            .collection('products').where('active', isEqualTo: true).get();
+            .collection('public_products').where('active', isEqualTo: true).get();
         if (snap.docs.isNotEmpty) {
           final cloudProducts = snap.docs.map((doc) {
             final data = doc.data();
@@ -216,9 +221,9 @@ class _StoreHomeState extends State<StoreHome> {
               name: (data['name'] ?? '').toString(),
               model: (data['model'] ?? '').toString(),
               category: (data['category'] ?? 'Accessories').toString(),
-              price: (data['price'] as num?)?.toDouble() ?? 0,
-              stock: (data['stockQty'] as num?)?.toInt() ??
-                  (data['stock'] as num?)?.toInt() ?? 0,
+              // Public catalogue intentionally contains no internal price or stock.
+              price: 0,
+              stock: 0,
             );
           }).where((p) => p.name.trim().isNotEmpty).toList();
           products
@@ -234,6 +239,53 @@ class _StoreHomeState extends State<StoreHome> {
       debugPrint('Could not load products: $error');
     }
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _loadPrivateProducts() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    try {
+      final snap = await FirebaseFirestore.instance.collection('products').get();
+      if (snap.docs.isEmpty) return;
+      final cloudProducts = snap.docs.map((doc) {
+        final data = doc.data();
+        return Product(
+          id: doc.id,
+          name: (data['name'] ?? '').toString(),
+          model: (data['model'] ?? '').toString(),
+          category: (data['category'] ?? 'Accessories').toString(),
+          price: (data['price'] as num?)?.toDouble() ?? 0,
+          stock: (data['stockQty'] as num?)?.toInt() ??
+              (data['stock'] as num?)?.toInt() ?? 0,
+        );
+      }).where((p) => p.name.trim().isNotEmpty).toList();
+      products..clear()..addAll(cloudProducts);
+      if (user.uid == '8efOH2gnNhYAFJgGHFLboQkOKYN2') {
+        for (var start = 0; start < snap.docs.length; start += 400) {
+          final batch = FirebaseFirestore.instance.batch();
+          for (final doc in snap.docs.skip(start).take(400)) {
+            final data = doc.data();
+            batch.set(FirebaseFirestore.instance.collection('public_products').doc(doc.id), {
+              'name': (data['name'] ?? '').toString(),
+              'model': (data['model'] ?? '').toString(),
+              'category': (data['category'] ?? 'Accessories').toString(),
+              'description': (data['description'] ?? data['category'] ?? '').toString(),
+              'imageUrl': (data['imageUrl'] ?? 'images/logo.png').toString(),
+              'active': data['active'] == true,
+              'updatedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
+          }
+          await batch.commit();
+        }
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(productsStorageKey,
+          jsonEncode(products.map((Product item) => item.toJson()).toList()));
+      if (mounted) setState(() => cloudStatus = 'Private Owner/Staff catalogue loaded');
+    } catch (e) {
+      debugPrint('Private catalogue load failed: $e');
+      if (mounted) _message('Signed in, but private product list could not load: $e');
+    }
   }
 
   Future<void> _loadBusinessRecords() async {
@@ -257,6 +309,7 @@ class _StoreHomeState extends State<StoreHome> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(transactionsStorageKey, jsonEncode(transactions));
     await prefs.setString(warrantiesStorageKey, jsonEncode(warranties));
+    _scheduleAutomaticCloudBackup();
   }
 
   double get _totalSales => transactions.where((e) => e['type'] == 'Sale').fold(0.0, (a, e) => a + ((e['amount'] as num?)?.toDouble() ?? 0));
@@ -305,88 +358,16 @@ class _StoreHomeState extends State<StoreHome> {
   }
 
   Future<void> _addWarranty() async {
-    final customer = TextEditingController();
-    final phone = TextEditingController();
-    final product = TextEditingController();
-    final serial = TextEditingController();
+    final customer = TextEditingController(); final phone = TextEditingController(); final product = TextEditingController(); final serial = TextEditingController();
     String period = '6 Months';
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) => AlertDialog(
-          title: const Text('Warranty Registration'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: customer,
-                  decoration: const InputDecoration(labelText: 'Customer name'),
-                ),
-                TextField(
-                  controller: phone,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone number'),
-                ),
-                TextField(
-                  controller: product,
-                  decoration: const InputDecoration(labelText: 'Product / Model'),
-                ),
-                TextField(
-                  controller: serial,
-                  decoration: const InputDecoration(labelText: 'Bill / Serial number'),
-                ),
-                DropdownButtonFormField<String>(
-                  value: period,
-                  decoration: const InputDecoration(labelText: 'Warranty'),
-                  items: const [
-                    DropdownMenuItem(value: '3 Months', child: Text('3 Months')),
-                    DropdownMenuItem(value: '6 Months', child: Text('6 Months')),
-                  ],
-                  onChanged: (value) => refresh(() {
-                    period = value ?? '6 Months';
-                  }),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (customer.text.trim().isEmpty || product.text.trim().isEmpty) {
-                  _message('Customer and product are required.');
-                  return;
-                }
-                warranties.insert(0, {
-                  'customer': customer.text.trim(),
-                  'phone': phone.text.trim(),
-                  'product': product.text.trim(),
-                  'serial': serial.text.trim(),
-                  'period': period,
-                  'date': DateTime.now().toIso8601String(),
-                });
-                await _saveBusinessRecords();
-                if (mounted) {
-                  setState(() {});
-                  Navigator.pop(ctx);
-                }
-              },
-              child: const Text('Save Warranty'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    customer.dispose();
-    phone.dispose();
-    product.dispose();
-    serial.dispose();
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(title: const Text('Warranty Registration'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      TextField(controller: customer, decoration: const InputDecoration(labelText: 'Customer name')),
+      TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number')),
+      TextField(controller: product, decoration: const InputDecoration(labelText: 'Product / Model')),
+      TextField(controller: serial, decoration: const InputDecoration(labelText: 'Bill / Serial number')),
+      DropdownButtonFormField<String>(value: period, decoration: const InputDecoration(labelText: 'Warranty'), items: const [DropdownMenuItem(value: '3 Months', child: Text('3 Months')), DropdownMenuItem(value: '6 Months', child: Text('6 Months'))], onChanged: (v) => refresh(() => period = v ?? '6 Months')),
+    ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), FilledButton(onPressed: () async { if (customer.text.trim().isEmpty || product.text.trim().isEmpty) { _message('Customer and product are required.'); return; } warranties.insert(0, {'customer': customer.text.trim(), 'phone': phone.text.trim(), 'product': product.text.trim(), 'serial': serial.text.trim(), 'period': period, 'date': DateTime.now().toIso8601String()}); await _saveBusinessRecords(); if (mounted) { setState(() {}); Navigator.pop(ctx); } }, child: const Text('Save Warranty'))]})));
+    customer.dispose(); phone.dispose(); product.dispose(); serial.dispose();
   }
 
   Future<void> _shareBackup() async {
@@ -412,6 +393,7 @@ class _StoreHomeState extends State<StoreHome> {
         _message('Product save failed on this phone.');
         return false;
       }
+      _scheduleAutomaticCloudBackup();
 
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) {
@@ -427,16 +409,16 @@ class _StoreHomeState extends State<StoreHome> {
 
       // Write in small batches. Staff payloads deliberately omit price and stock;
       // merge:true preserves Owner-managed values already stored in Firestore.
-      for (var start = 0; start < products.length; start += 400) {
+      // Each product writes to two collections; 200 products keeps each batch <= 400 writes.
+      for (var start = 0; start < products.length; start += 200) {
         final batch = FirebaseFirestore.instance.batch();
-        for (final item in products.skip(start).take(400)) {
+        for (final item in products.skip(start).take(200)) {
           final ref = FirebaseFirestore.instance.collection('products').doc(item.id);
           final data = <String, dynamic>{
             'name': item.name,
             'model': item.model,
             'category': item.category,
             'description': item.model.isEmpty ? item.category : item.model,
-            'imageUrl': 'images/logo.png',
             'active': true,
             'updatedAt': FieldValue.serverTimestamp(),
           };
@@ -445,6 +427,14 @@ class _StoreHomeState extends State<StoreHome> {
             data['stockQty'] = item.stock;
           }
           batch.set(ref, data, SetOptions(merge: true));
+          batch.set(FirebaseFirestore.instance.collection('public_products').doc(item.id), {
+            'name': item.name,
+            'model': item.model,
+            'category': item.category,
+            'description': item.model.isEmpty ? item.category : item.model,
+            'active': true,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
         }
         await batch.commit();
       }
@@ -459,6 +449,118 @@ class _StoreHomeState extends State<StoreHome> {
       debugPrint('Product cloud sync error: $error');
       return true;
     }
+  }
+
+  Future<void> _phoneOtpAccess() async {
+    final phoneController = TextEditingController(text: '+91');
+    final phone = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Phone OTP Login / Link'),
+        content: TextField(
+          controller: phoneController,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Phone number with country code', hintText: '+919876543210'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () {
+            final value = phoneController.text.trim().replaceAll(' ', '');
+            if (value.startsWith('+') && value.length >= 10) Navigator.pop(ctx, value);
+          }, child: const Text('Send OTP')),
+        ],
+      ),
+    );
+    phoneController.dispose();
+    if (phone == null) return;
+
+    final completer = Completer<PhoneAuthCredential?>();
+    try {
+      setState(() { cloudBusy = true; cloudStatus = 'Sending phone OTP...'; });
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: phone,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (credential) {
+          if (!completer.isCompleted) completer.complete(credential);
+        },
+        verificationFailed: (error) {
+          if (!completer.isCompleted) completer.completeError(error);
+        },
+        codeSent: (verificationId, forceResendingToken) async {
+          final codeController = TextEditingController();
+          final code = await showDialog<String>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Enter OTP'),
+              content: TextField(controller: codeController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '6-digit OTP')),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                FilledButton(onPressed: () { if (codeController.text.trim().length == 6) Navigator.pop(ctx, codeController.text.trim()); }, child: const Text('Verify')),
+              ],
+            ),
+          );
+          codeController.dispose();
+          if (!completer.isCompleted) {
+            if (code == null) {
+              completer.complete(null);
+            } else {
+              completer.complete(PhoneAuthProvider.credential(verificationId: verificationId, smsCode: code));
+            }
+          }
+        },
+        codeAutoRetrievalTimeout: (verificationId) {
+          // The manual OTP dialog remains available after the SMS arrives.
+        },
+      );
+      final credential = await completer.future;
+      if (credential == null) return;
+      final current = FirebaseAuth.instance.currentUser;
+      if (current != null) {
+        // Link OTP to the existing email account. This keeps the same Firebase UID
+        // so both login methods point to exactly the same cloud backup.
+        await current.linkWithCredential(credential);
+      } else {
+        // On a replacement phone, sign in with the phone credential already linked
+        // to the Owner account. Do not create a second backup identity intentionally.
+        await FirebaseAuth.instance.signInWithCredential(credential);
+      }
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) throw StateError('Phone login did not return an account.');
+      final backup = await _cloudBackupDocument().get();
+      if (current == null && !backup.exists) {
+        await FirebaseAuth.instance.signOut();
+        throw StateError('This phone number is not linked to an existing Owner cloud account. First sign in with the Owner email and link this phone number.');
+      }
+      _cloudBackupReady = backup.exists;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ak_cloud_backup_ready_v1', _cloudBackupReady);
+      if (mounted) setState(() => cloudStatus = backup.exists ? 'Phone verified • Cloud backup found' : 'Phone verified • Upload first backup');
+      _message(current == null
+          ? 'Phone login successful. If this number was linked to the Owner account, restore the cloud backup now.'
+          : 'Phone number linked to this existing account. Email and OTP now use the same backup.');
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => cloudStatus = 'Phone verification failed');
+      _message(e.message ?? e.code);
+    } catch (e) {
+      if (mounted) setState(() => cloudStatus = 'Phone verification failed');
+      _message('Phone OTP failed: $e');
+    } finally {
+      if (mounted) setState(() => cloudBusy = false);
+    }
+  }
+
+  void _scheduleAutomaticCloudBackup() {
+    if (!isOwner || FirebaseAuth.instance.currentUser == null || !_cloudBackupReady || cloudBusy) return;
+    _cloudBackupTimer?.cancel();
+    _cloudBackupTimer = Timer(const Duration(seconds: 4), () async {
+      if (_autoBackupRunning || !mounted || !isOwner) return;
+      _autoBackupRunning = true;
+      try {
+        await _uploadCloudBackup(automatic: true);
+      } finally {
+        _autoBackupRunning = false;
+      }
+    });
   }
 
   Future<void> _connectCloudAccount({required bool createAccount}) async {
@@ -502,8 +604,21 @@ class _StoreHomeState extends State<StoreHome> {
         await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: credentials[0], password: credentials[1]);
       }
+      final signedInUser = FirebaseAuth.instance.currentUser;
+      if (signedInUser != null && signedInUser.uid == '8efOH2gnNhYAFJgGHFLboQkOKYN2') {
+        await FirebaseFirestore.instance.collection('users').doc(signedInUser.uid).set({
+          'role': 'owner',
+          'email': signedInUser.email ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+      await _loadPrivateProducts();
+      final backupState = await _cloudBackupDocument().get();
+      _cloudBackupReady = backupState.exists;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ak_cloud_backup_ready_v1', _cloudBackupReady);
       if (mounted) setState(() => cloudStatus = 'Connected: ${FirebaseAuth.instance.currentUser?.email ?? ''}');
-      _message(isOwner ? 'Owner cloud account connected.' : 'Cloud account signed in. Staff sync is allowed only if Owner assigned the staff role in Firebase.');
+      _message(isOwner ? (backupState.exists ? 'Owner cloud account connected. Cloud backup found; restore on a new phone.' : 'Owner cloud account connected. Upload the first backup.') : 'Cloud account signed in. Staff sync is allowed only if Owner assigned the staff role in Firebase.');
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => cloudStatus = 'Cloud login failed');
       _message(e.message ?? e.code);
@@ -512,6 +627,58 @@ class _StoreHomeState extends State<StoreHome> {
       _message('Cloud connection failed: $e');
     } finally {
       if (mounted) setState(() => cloudBusy = false);
+    }
+  }
+
+  Future<void> _assignStaffRole() async {
+    if (!isOwner) {
+      _message('Only Owner can assign Staff access.');
+      return;
+    }
+    final owner = FirebaseAuth.instance.currentUser;
+    if (owner == null || owner.uid != '8efOH2gnNhYAFJgGHFLboQkOKYN2') {
+      _message('First sign in with the Owner Firebase account.');
+      return;
+    }
+    final uidController = TextEditingController();
+    final emailController = TextEditingController();
+    final nameController = TextEditingController();
+    final values = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Assign Staff Firebase Access'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Create the Staff email/password account in Firebase Authentication first. Then enter that account UID here.'),
+            TextField(controller: uidController, decoration: const InputDecoration(labelText: 'Firebase User UID *')),
+            TextField(controller: emailController, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Staff email')),
+            TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Staff name')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () {
+            final uid = uidController.text.trim();
+            if (uid.isEmpty) return;
+            Navigator.pop(ctx, [uid, emailController.text.trim(), nameController.text.trim()]);
+          }, child: const Text('Assign Staff')),
+        ],
+      ),
+    );
+    uidController.dispose();
+    emailController.dispose();
+    nameController.dispose();
+    if (values == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(values[0]).set({
+        'role': 'staff',
+        if (values[1].isNotEmpty) 'email': values[1],
+        if (values[2].isNotEmpty) 'displayName': values[2],
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      _message('Staff access assigned. That user can now sign in to Staff Product Sync.');
+    } catch (e) {
+      _message('Could not assign Staff access: $e');
     }
   }
 
@@ -559,13 +726,14 @@ class _StoreHomeState extends State<StoreHome> {
     }
   }
 
-  Future<void> _uploadCloudBackup() async {
+  Future<void> _uploadCloudBackup({bool automatic = false}) async {
     if (!isOwner) { _message('Only Owner can upload a cloud backup.'); return; }
     if (FirebaseAuth.instance.currentUser == null) {
       _message('First connect the Owner cloud account.');
       return;
     }
-    if (products.isEmpty) {
+    if (products.isEmpty && automatic) return;
+    if (products.isEmpty && !automatic) {
       final confirmEmpty = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -595,8 +763,11 @@ class _StoreHomeState extends State<StoreHome> {
         'warrantyCount': warranties.length,
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      if (mounted) setState(() => cloudStatus = 'Last upload successful');
-      _message('Cloud backup uploaded successfully.');
+      _cloudBackupReady = true;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ak_cloud_backup_ready_v1', true);
+      if (mounted) setState(() => cloudStatus = 'Automatic cloud backup active');
+      if (!automatic) _message('Cloud backup uploaded successfully. Automatic backup is now active.');
     } catch (e) {
       if (mounted) setState(() => cloudStatus = 'Upload failed');
       _message('Cloud upload failed: $e');
@@ -648,8 +819,11 @@ class _StoreHomeState extends State<StoreHome> {
       warranties..clear()..addAll(remoteWarranties);
       await _saveProducts();
       await _saveBusinessRecords();
+      _cloudBackupReady = true;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ak_cloud_backup_ready_v1', true);
       if (mounted) {
-        setState(() => cloudStatus = 'Cloud backup restored');
+        setState(() => cloudStatus = 'Cloud backup restored • Automatic backup active');
         _message('Cloud backup restored to this phone.');
       }
     } catch (e) {
@@ -804,8 +978,8 @@ class _StoreHomeState extends State<StoreHome> {
       _message('Please login as Owner or Staff to add products.');
       return;
     }
-    if (product != null && !isOwner) {
-      _message('Only Owner can edit existing products or change prices.');
+    if (product != null && !isOwner && !isStaff) {
+      _message('Please login as Owner or Staff to edit product details.');
       return;
     }
 
@@ -886,12 +1060,14 @@ class _StoreHomeState extends State<StoreHome> {
                     decoration:
                         const InputDecoration(labelText: 'Stock quantity'),
                   ),
-                ] else if (product == null) ...<Widget>[
-                  const Align(
+                ] else ...<Widget>[
+                  Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      'Price and quantity can be added later by the Owner.',
-                      style: TextStyle(color: Colors.orangeAccent),
+                      product == null
+                          ? 'Price and quantity can be added later by the Owner.'
+                          : 'Staff can edit product details only. Price and stock remain unchanged.',
+                      style: const TextStyle(color: Colors.orangeAccent),
                     ),
                   ),
                 ],
@@ -961,8 +1137,9 @@ class _StoreHomeState extends State<StoreHome> {
                       name: name,
                       model: modelController.text.trim(),
                       category: category,
-                      price: price,
-                      stock: stock,
+                      // Never overwrite Owner-managed values from Staff mode.
+                      price: isOwner ? price : product.price,
+                      stock: isOwner ? stock : product.stock,
                     );
                   }
                 }
@@ -1347,6 +1524,13 @@ class _StoreHomeState extends State<StoreHome> {
           )),
         ],
         if (isOwner) ...<Widget>[
+          Card(color: const Color(0xFF202020), child: ListTile(
+            leading: const Icon(Icons.manage_accounts, color: orange),
+            title: const Text('Assign Staff Firebase Access'),
+            subtitle: const Text('Create staff accounts in Firebase Authentication, then assign their UID here.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _assignStaffRole,
+          )),
           const SizedBox(height: 12),
           const Text('Firebase Cloud Backup', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           Card(color: const Color(0xFF202020), child: Column(children: [
@@ -1358,14 +1542,16 @@ class _StoreHomeState extends State<StoreHome> {
             ),
             if (FirebaseAuth.instance.currentUser == null) ...[
               ListTile(leading: const Icon(Icons.login), title: const Text('Sign in to existing account'), enabled: !cloudBusy, onTap: () => _connectCloudAccount(createAccount: false)),
+              ListTile(leading: const Icon(Icons.phone_android), title: const Text('Sign in with Phone OTP'), enabled: !cloudBusy, onTap: _phoneOtpAccess),
               ListTile(leading: const Icon(Icons.person_add_alt_1), title: const Text('Create Owner cloud account'), enabled: !cloudBusy, onTap: () => _connectCloudAccount(createAccount: true)),
             ] else ...[
+              ListTile(leading: const Icon(Icons.phone_android), title: const Text('Link / verify phone with OTP'), enabled: !cloudBusy, onTap: _phoneOtpAccess),
               ListTile(leading: const Icon(Icons.cloud_upload), title: const Text('Upload local data to cloud'), enabled: !cloudBusy, onTap: _uploadCloudBackup),
               ListTile(leading: const Icon(Icons.cloud_download), title: const Text('Restore data from cloud'), enabled: !cloudBusy, onTap: _downloadCloudBackup),
               ListTile(leading: const Icon(Icons.logout), title: const Text('Disconnect cloud account'), enabled: !cloudBusy, onTap: _disconnectCloudAccount),
             ],
           ])),
-          const Padding(padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Text('Cloud backup is manual. Local data continues to work offline. Restore replaces this phone data.', style: TextStyle(color: Colors.white60, fontSize: 12))),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6), child: Text('First upload/restore is manual. After the first successful backup, Owner changes are backed up automatically. Link Phone OTP to the same email account before using OTP on a new phone. Local data continues offline.', style: TextStyle(color: Colors.white60, fontSize: 12))),
         ],
         Card(
           color: const Color(0xFF202020),
@@ -1386,7 +1572,7 @@ class _StoreHomeState extends State<StoreHome> {
           child: ListTile(
             leading: Icon(Icons.info_outline, color: orange),
             title: Text('App version'),
-            subtitle: Text('AK Electrical Works • 1.1.0'),
+            subtitle: Text('AK Electrical Works • 1.2.2'),
           ),
         ),
         const SizedBox(height: 12),

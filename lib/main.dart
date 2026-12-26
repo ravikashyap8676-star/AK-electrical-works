@@ -358,90 +358,16 @@ class _StoreHomeState extends State<StoreHome> {
   }
 
   Future<void> _addWarranty() async {
-    final customer = TextEditingController();
-    final phone = TextEditingController();
-    final product = TextEditingController();
-    final serial = TextEditingController();
+    final customer = TextEditingController(); final phone = TextEditingController(); final product = TextEditingController(); final serial = TextEditingController();
     String period = '6 Months';
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) => AlertDialog(
-          title: const Text('Warranty Registration'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: customer,
-                  decoration: const InputDecoration(labelText: 'Customer name'),
-                ),
-                TextField(
-                  controller: phone,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone number'),
-                ),
-                TextField(
-                  controller: product,
-                  decoration: const InputDecoration(labelText: 'Product / Model'),
-                ),
-                TextField(
-                  controller: serial,
-                  decoration: const InputDecoration(labelText: 'Bill / Serial number'),
-                ),
-                DropdownButtonFormField<String>(
-                  value: period,
-                  decoration: const InputDecoration(labelText: 'Warranty'),
-                  items: const [
-                    DropdownMenuItem(value: '3 Months', child: Text('3 Months')),
-                    DropdownMenuItem(value: '6 Months', child: Text('6 Months')),
-                  ],
-                  onChanged: (value) {
-                    refresh(() {
-                      period = value ?? '6 Months';
-                    });
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (customer.text.trim().isEmpty || product.text.trim().isEmpty) {
-                  _message('Customer and product are required.');
-                  return;
-                }
-                warranties.insert(0, {
-                  'customer': customer.text.trim(),
-                  'phone': phone.text.trim(),
-                  'product': product.text.trim(),
-                  'serial': serial.text.trim(),
-                  'period': period,
-                  'date': DateTime.now().toIso8601String(),
-                });
-                await _saveBusinessRecords();
-                if (mounted) {
-                  setState(() {});
-                  Navigator.pop(ctx);
-                }
-              },
-              child: const Text('Save Warranty'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    customer.dispose();
-    phone.dispose();
-    product.dispose();
-    serial.dispose();
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) => AlertDialog(title: const Text('Warranty Registration'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      TextField(controller: customer, decoration: const InputDecoration(labelText: 'Customer name')),
+      TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number')),
+      TextField(controller: product, decoration: const InputDecoration(labelText: 'Product / Model')),
+      TextField(controller: serial, decoration: const InputDecoration(labelText: 'Bill / Serial number')),
+      DropdownButtonFormField<String>(value: period, decoration: const InputDecoration(labelText: 'Warranty'), items: const [DropdownMenuItem(value: '3 Months', child: Text('3 Months')), DropdownMenuItem(value: '6 Months', child: Text('6 Months'))], onChanged: (v) => refresh(() => period = v ?? '6 Months')),
+    ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), FilledButton(onPressed: () async { if (customer.text.trim().isEmpty || product.text.trim().isEmpty) { _message('Customer and product are required.'); return; } warranties.insert(0, {'customer': customer.text.trim(), 'phone': phone.text.trim(), 'product': product.text.trim(), 'serial': serial.text.trim(), 'period': period, 'date': DateTime.now().toIso8601String()}); await _saveBusinessRecords(); if (mounted) { setState(() {}); Navigator.pop(ctx); } }, child: const Text('Save Warranty'))]})));
+    customer.dispose(); phone.dispose(); product.dispose(); serial.dispose();
   }
 
   Future<void> _shareBackup() async {
@@ -1267,11 +1193,32 @@ class _StoreHomeState extends State<StoreHome> {
       ),
     );
     if (confirmed == true && mounted) {
-      setState(() {
-        products.removeWhere((Product item) => item.id == product.id);
-      });
-      await _saveProducts();
-      _message('Product deleted.');
+      // Require the authenticated Firebase Owner before deleting so the private
+      // and public cloud catalogue cannot silently retain a deleted product.
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != '8efOH2gnNhYAFJgGHFLboQkOKYN2') {
+        _message('Sign in to the Owner Firebase account before deleting cloud products.');
+        return;
+      }
+      try {
+        final batch = FirebaseFirestore.instance.batch();
+        batch.delete(FirebaseFirestore.instance.collection('products').doc(product.id));
+        batch.delete(FirebaseFirestore.instance.collection('public_products').doc(product.id));
+        await batch.commit();
+        if (!mounted) return;
+        setState(() {
+          products.removeWhere((Product item) => item.id == product.id);
+        });
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          productsStorageKey,
+          jsonEncode(products.map((Product item) => item.toJson()).toList()),
+        );
+        _message('Product deleted from phone and cloud catalogue.');
+      } catch (error) {
+        _message('Delete failed; product was kept on this phone. Check Firebase access and try again.');
+        debugPrint('Cloud product delete failed: $error');
+      }
     }
   }
 

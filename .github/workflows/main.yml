@@ -242,7 +242,7 @@ jobs:
 
           android {''' + signing, 1)
               if 'signingConfig = signingConfigs.getByName("release")' not in g:
-                  g, n = re.subn(r'(buildTypes\s*\{\s*getByName\("release"\)\s*\{)', r'\1\n            signingConfig = signingConfigs.getByName("release")', g, count=1)
+                  g, n = re.subn(r'(buildTypes\s*\{\s*(?:getByName\("release"\)|release)\s*\{)', r'\1\n            signingConfig = signingConfigs.getByName("release")', g, count=1)
                   if n != 1:
                       raise SystemExit('Could not attach release signing config (Kotlin DSL)')
           else:

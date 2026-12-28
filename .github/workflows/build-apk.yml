@@ -4,6 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'google-services.json'
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: read
@@ -176,7 +183,7 @@ jobs:
           from pathlib import Path
           import re
           p = Path("pubspec.yaml")
-          source, count = re.subn(r"(?m)^version:\\s*[^\\n]+$", "version: 1.1.2+4", p.read_text(), count=1)
+          source, count = re.subn(r"(?m)^version:\s*[^\n]+$", "version: 1.1.2+4", p.read_text(), count=1)
           if count != 1:
               raise SystemExit("Could not set monotonically increasing app version.")
           p.write_text(source)
@@ -203,7 +210,7 @@ jobs:
           }
           android {''' + signing, 1)
               if 'signingConfig = signingConfigs.getByName("release")' not in g:
-                  g, n = re.subn(r'(buildTypes\\s*\\{\\s*(?:getByName\\("release"\\)|release)\\s*\\{)', r'\\1\\n            signingConfig = signingConfigs.getByName("release")', g, count=1)
+                  g, n = re.subn(r'(buildTypes\s*\\{\s*(?:getByName\\("release"\\)|release)\s*\\{)', r'\1\n            signingConfig = signingConfigs.getByName("release")', g, count=1)
                   if n != 1:
                       raise SystemExit("Could not attach release signing config (Kotlin DSL).")
           else:
@@ -221,15 +228,25 @@ jobs:
                   }
               }''', 1)
               if "signingConfig signingConfigs.release" not in g:
-                  g, n = re.subn(r'(buildTypes\\s*\\{\\s*release\\s*\\{)', r'\\1\\n            signingConfig signingConfigs.release', g, count=1)
+                  g, n = re.subn(r'(buildTypes\s*\\{\s*release\s*\\{)', r'\1\n            signingConfig signingConfigs.release', g, count=1)
                   if n != 1:
                       raise SystemExit("Could not attach release signing config (Groovy DSL).")
           gradle.write_text(g)
           print("Release signing configuration added; app version set to 1.1.2+4.")
           PY
-          echo "Checking keystore password and configured alias (no secret values are printed)."
-          keytool -list -keystore android/app/ak-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
-          echo "Keystore and alias verified."
+          echo "Checking keystore password and configured alias (no password values are printed)."
+          if ! keytool -list -keystore android/app/ak-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" >/tmp/ak-keystore-list.txt 2>/tmp/ak-keystore-error.txt; then
+            echo "::error::Keystore file or store password is invalid. Check ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+            cat /tmp/ak-keystore-error.txt
+            exit 1
+          fi
+          if ! keytool -list -keystore android/app/ak-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>/tmp/ak-alias-error.txt; then
+            echo "::error::ANDROID_KEY_ALIAS does not match an alias in this keystore. Available alias names:"
+            sed -n 's/,.*//p' /tmp/ak-keystore-list.txt
+            cat /tmp/ak-alias-error.txt
+            exit 1
+          fi
+          echo "Keystore password and configured alias verified."
 
       - name: Build release APK
         shell: bash
@@ -245,7 +262,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AK-Electrical-Works-APK
+          name: AK-Electrical-Works-SIGNED-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14

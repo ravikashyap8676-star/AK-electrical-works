@@ -130,8 +130,117 @@ jobs:
           done
           echo "Original AK launcher icon generated and all density icons verified."
 
+      - name: Configure permanent release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          mkdir -p android/app
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          raw = os.environ["ANDROID_KEYSTORE_BASE64"].strip()
+          lines = [line.strip() for line in raw.splitlines() if line.strip()]
+          matches = [line.split("=", 1)[1] for line in lines if line.startswith("ANDROID_KEYSTORE_BASE64=")]
+          if matches:
+              raw = matches[0]
+          elif len(lines) > 1:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 contains multiple lines; copy only the complete Base64 value.")
+          raw = "".join(raw.split()).strip('"').strip("'")
+          try:
+              data = base64.b64decode(raw, validate=True)
+          except Exception:
+              raise SystemExit("ANDROID_KEYSTORE_BASE64 is not valid Base64.")
+          if len(data) < 1000:
+              raise SystemExit("Decoded keystore is unexpectedly small.")
+          Path("android/app/ak-release.jks").write_bytes(data)
+          print("Keystore decoded.")
+          PY
+          cat > android/key.properties <<EOF
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=app/ak-release.jks
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("pubspec.yaml")
+          source, count = re.subn(r"(?m)^version:\\s*[^\\n]+$", "version: 1.1.2+4", p.read_text(), count=1)
+          if count != 1:
+              raise SystemExit("Could not set monotonically increasing app version.")
+          p.write_text(source)
+          gradle = next((p for p in (Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")) if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Android app Gradle file not found.")
+          g = gradle.read_text()
+          if gradle.suffix == ".kts":
+              if "signingConfigs {" not in g:
+                  signing = '''
+              signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                  }
+              }
+          '''
+                  g = g.replace("android {", '''val keystoreProperties = java.util.Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+          }
+          android {''' + signing, 1)
+              if 'signingConfig = signingConfigs.getByName("release")' not in g:
+                  g, n = re.subn(r'(buildTypes\\s*\\{\\s*(?:getByName\\("release"\\)|release)\\s*\\{)', r'\\1\\n            signingConfig = signingConfigs.getByName("release")', g, count=1)
+                  if n != 1:
+                      raise SystemExit("Could not attach release signing config (Kotlin DSL).")
+          else:
+              if "signingConfigs {" not in g:
+                  g = g.replace("android {", '''def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) { keystoreProperties.load(new FileInputStream(keystorePropertiesFile)) }
+          android {
+              signingConfigs {
+                  release {
+                      keyAlias keystoreProperties["keyAlias"]
+                      keyPassword keystoreProperties["keyPassword"]
+                      storeFile file(keystoreProperties["storeFile"])
+                      storePassword keystoreProperties["storePassword"]
+                  }
+              }''', 1)
+              if "signingConfig signingConfigs.release" not in g:
+                  g, n = re.subn(r'(buildTypes\\s*\\{\\s*release\\s*\\{)', r'\\1\\n            signingConfig signingConfigs.release', g, count=1)
+                  if n != 1:
+                      raise SystemExit("Could not attach release signing config (Groovy DSL).")
+          gradle.write_text(g)
+          print("Release signing configuration added; app version set to 1.1.2+4.")
+          PY
+          echo "Checking keystore password and configured alias (no secret values are printed)."
+          keytool -list -keystore android/app/ak-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "Keystore and alias verified."
+
       - name: Build release APK
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build apk --release
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose "$APK"
+          echo "APK signature verified."
+
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

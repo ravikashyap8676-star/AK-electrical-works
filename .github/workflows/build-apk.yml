@@ -100,7 +100,7 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
-      - name: Generate AK Electrical Works launcher icon
+      - name: Protect and generate original AK Electrical Works launcher icon
         shell: bash
         run: |
           set -euo pipefail
@@ -108,11 +108,23 @@ jobs:
             echo "::error::Original AK logo missing: assets/ak_logo.png"
             exit 1
           }
+          grep -q 'image_path: assets/ak_logo.png' pubspec.yaml || {
+            echo "::error::Launcher icon must use the original assets/ak_logo.png"
+            exit 1
+          }
+          LOGO_SHA="$(sha256sum assets/ak_logo.png | cut -d' ' -f1)"
           dart run flutter_launcher_icons
-          test -f android/app/src/main/res/mipmap-mdpi/ic_launcher.png
-          test -f android/app/src/main/res/mipmap-hdpi/ic_launcher.png
-          test -f android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
-          echo "Original AK launcher icon generated and verified."
+          test "$LOGO_SHA" = "$(sha256sum assets/ak_logo.png | cut -d' ' -f1)" || {
+            echo "::error::Original AK logo asset changed during icon generation"
+            exit 1
+          }
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            test -s "android/app/src/main/res/mipmap-$density/ic_launcher.png" || {
+              echo "::error::Generated launcher icon missing for $density"
+              exit 1
+            }
+          done
+          echo "Original AK launcher icon generated and all density icons verified."
 
       - name: Build release APK
         run: flutter build apk --release

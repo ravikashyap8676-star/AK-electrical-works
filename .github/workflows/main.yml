@@ -2,13 +2,6 @@ name: AK Electrical Works Firebase APK Build
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip'
-      - 'google-services.json'
-      - 'lib/**'
-      - 'pubspec.yaml'
-      - '.github/workflows/main.yml'
 
 permissions:
   contents: read

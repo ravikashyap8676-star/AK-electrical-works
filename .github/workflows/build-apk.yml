@@ -100,6 +100,20 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
+      - name: Generate AK Electrical Works launcher icon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s assets/ak_logo.png || {
+            echo "::error::Original AK logo missing: assets/ak_logo.png"
+            exit 1
+          }
+          dart run flutter_launcher_icons
+          test -f android/app/src/main/res/mipmap-mdpi/ic_launcher.png
+          test -f android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+          test -f android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          echo "Original AK launcher icon generated and verified."
+
       - name: Build release APK
         run: flutter build apk --release
 

@@ -58,6 +58,10 @@ jobs:
             echo "::error::AK logo copy verification failed"
             exit 1
           }
+          grep -q 'assets/ak_logo.png' source/pubspec.yaml || {
+            echo "::error::Flutter assets list does not include assets/ak_logo.png"
+            exit 1
+          }
           cp lib/main.dart source/lib/main.dart
           echo "Canonical AK logo restored and verified before build."
           echo "PROJECT_DIR=source" >> "$GITHUB_ENV"

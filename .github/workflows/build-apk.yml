@@ -108,6 +108,10 @@ jobs:
             echo "::error::Original AK logo missing: assets/ak_logo.png"
             exit 1
           }
+          grep -q 'assets/ak_logo.png' pubspec.yaml || {
+            echo "::error::Flutter asset bundle must include assets/ak_logo.png"
+            exit 1
+          }
           grep -q 'image_path: assets/ak_logo.png' pubspec.yaml || {
             echo "::error::Launcher icon must use the original assets/ak_logo.png"
             exit 1

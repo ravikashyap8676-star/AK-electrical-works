@@ -47,7 +47,19 @@ jobs:
           test -f source/pubspec.yaml
           test -f source/lib/main.dart
           test -f source/assets/ak_logo.png
+          # Always restore the canonical, repository-tracked AK logo into the build source.
+          test -s assets/ak_logo.png || {
+            echo "::error::Canonical AK logo missing at repository assets/ak_logo.png"
+            exit 1
+          }
+          mkdir -p source/assets
+          cp assets/ak_logo.png source/assets/ak_logo.png
+          cmp -s assets/ak_logo.png source/assets/ak_logo.png || {
+            echo "::error::AK logo copy verification failed"
+            exit 1
+          }
           cp lib/main.dart source/lib/main.dart
+          echo "Canonical AK logo restored and verified before build."
           echo "PROJECT_DIR=source" >> "$GITHUB_ENV"
 
       - name: Create Android platform if missing

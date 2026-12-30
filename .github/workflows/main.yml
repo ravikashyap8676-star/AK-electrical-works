@@ -2,6 +2,13 @@ name: AK Electrical Works Firebase APK Build
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/main.yml'
+      - 'lib/main.dart'
+      - 'AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip'
+      - 'google-services.json'
+      - 'assets/ak_logo.png'
 
 permissions:
   contents: read
@@ -37,27 +44,33 @@ jobs:
           rm -rf source
           mkdir -p source
           unzip -q AK_ELECTRICAL_WORKS_FIREBASE_READY_FIXED.zip -d source
-          test -f source/pubspec.yaml
-          test -f source/lib/main.dart
-          test -f source/assets/ak_logo.png
-          # Always restore the canonical, repository-tracked AK logo into the build source.
+          PUBSPEC_PATH="$(find source -type f -name pubspec.yaml -print -quit)"
+          if [ -z "$PUBSPEC_PATH" ]; then
+            echo "::error::pubspec.yaml not found anywhere inside the source ZIP"
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$PUBSPEC_PATH")"
+          test -f "$PROJECT_DIR/lib/main.dart" || {
+            echo "::error::lib/main.dart missing beside the located pubspec.yaml"
+            exit 1
+          }
           test -s assets/ak_logo.png || {
             echo "::error::Canonical AK logo missing at repository assets/ak_logo.png"
             exit 1
           }
-          mkdir -p source/assets
-          cp assets/ak_logo.png source/assets/ak_logo.png
-          cmp -s assets/ak_logo.png source/assets/ak_logo.png || {
+          mkdir -p "$PROJECT_DIR/assets"
+          cp assets/ak_logo.png "$PROJECT_DIR/assets/ak_logo.png"
+          cmp -s assets/ak_logo.png "$PROJECT_DIR/assets/ak_logo.png" || {
             echo "::error::AK logo copy verification failed"
             exit 1
           }
-          grep -q 'assets/ak_logo.png' source/pubspec.yaml || {
+          grep -q 'assets/ak_logo.png' "$PROJECT_DIR/pubspec.yaml" || {
             echo "::error::Flutter assets list does not include assets/ak_logo.png"
             exit 1
           }
-          cp lib/main.dart source/lib/main.dart
+          cp lib/main.dart "$PROJECT_DIR/lib/main.dart"
           echo "Canonical AK logo restored and verified before build."
-          echo "PROJECT_DIR=source" >> "$GITHUB_ENV"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Create Android platform if missing
         shell: bash
@@ -285,6 +298,7 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
           flutter pub get
+          dart format --output=none lib/main.dart
           dart run flutter_launcher_icons
 
       - name: Build release APK

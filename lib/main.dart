@@ -235,16 +235,6 @@ class _StoreHomeState extends State<StoreHome> {
         );
       }).where((p) => p.name.trim().isNotEmpty).toList();
       products..clear()..addAll(cloudProducts);
-      if (user.uid == '8efOH2gnNhYAFJgGHFLboQkOKYN2') {
-        for (var start = 0; start < snap.docs.length; start += 400) {
-          final batch = FirebaseFirestore.instance.batch();
-          for (final doc in snap.docs.skip(start).take(400)) {
-            final data = doc.data();
-  
-          }
-          await batch.commit();
-        }
-      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(productsStorageKey,
           jsonEncode(products.map((Product item) => item.toJson()).toList()));
@@ -471,14 +461,14 @@ class _StoreHomeState extends State<StoreHome> {
       }
       if (mounted) {
         setState(() => cloudStatus = ownerCloud
-            ? 'Owner catalogue synced to website'
+            ? 'Owner catalogue synced to app cloud'
             : 'Staff products synced to app cloud');
       }
       return true;
     } catch (error) {
-      _message('Phone save succeeded, but cloud sync failed: $error');
+      _message('Cloud sync failed. Product is saved on this phone only; check internet and Staff Firebase access, then retry.');
       debugPrint('Product cloud sync error: $error');
-      return true;
+      return false;
     }
   }
 

@@ -208,33 +208,8 @@ class _StoreHomeState extends State<StoreHome> {
         await prefs.setBool(seedImportStorageKey, true);
       }
 
-      // Cloud catalogue is the shared source for the app and public website.
-      // Local data is retained if the device is offline or Firestore is unavailable.
-      try {
-        final snap = await FirebaseFirestore.instance
-            .collection('public_products').where('active', isEqualTo: true).get();
-        if (snap.docs.isNotEmpty) {
-          final cloudProducts = snap.docs.map((doc) {
-            final data = doc.data();
-            return Product(
-              id: doc.id,
-              name: (data['name'] ?? '').toString(),
-              model: (data['model'] ?? '').toString(),
-              category: (data['category'] ?? 'Accessories').toString(),
-              // Public catalogue intentionally contains no internal price or stock.
-              price: 0,
-              stock: 0,
-            );
-          }).where((p) => p.name.trim().isNotEmpty).toList();
-          products
-            ..clear()
-            ..addAll(cloudProducts);
-          await prefs.setString(productsStorageKey,
-              jsonEncode(products.map((Product item) => item.toJson()).toList()));
-        }
-      } catch (cloudError) {
-        debugPrint('Cloud catalogue read skipped; using local cache: $cloudError');
-      }
+      // App catalogue is stored only in the app's private Firebase project.
+      // Website uses a separate Firebase project and never reads this collection.
     } catch (error) {
       debugPrint('Could not load products: $error');
     }
@@ -265,15 +240,7 @@ class _StoreHomeState extends State<StoreHome> {
           final batch = FirebaseFirestore.instance.batch();
           for (final doc in snap.docs.skip(start).take(400)) {
             final data = doc.data();
-            batch.set(FirebaseFirestore.instance.collection('public_products').doc(doc.id), {
-              'name': (data['name'] ?? '').toString(),
-              'model': (data['model'] ?? '').toString(),
-              'category': (data['category'] ?? 'Accessories').toString(),
-              'description': (data['description'] ?? data['category'] ?? '').toString(),
-              'imageUrl': (data['imageUrl'] ?? 'images/logo.png').toString(),
-              'active': data['active'] == true,
-              'updatedAt': FieldValue.serverTimestamp(),
-            }, SetOptions(merge: true));
+  
           }
           await batch.commit();
         }
@@ -480,7 +447,7 @@ class _StoreHomeState extends State<StoreHome> {
 
       // Write in small batches. Staff payloads deliberately omit price and stock;
       // merge:true preserves Owner-managed values already stored in Firestore.
-      // Each product writes to two collections; 200 products keeps each batch <= 400 writes.
+      // App-only writes: one Firestore document per product.
       for (var start = 0; start < products.length; start += 200) {
         final batch = FirebaseFirestore.instance.batch();
         for (final item in products.skip(start).take(200)) {
@@ -498,21 +465,14 @@ class _StoreHomeState extends State<StoreHome> {
             data['stockQty'] = item.stock;
           }
           batch.set(ref, data, SetOptions(merge: true));
-          batch.set(FirebaseFirestore.instance.collection('public_products').doc(item.id), {
-            'name': item.name,
-            'model': item.model,
-            'category': item.category,
-            'description': item.model.isEmpty ? item.category : item.model,
-            'active': true,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+
         }
         await batch.commit();
       }
       if (mounted) {
         setState(() => cloudStatus = ownerCloud
             ? 'Owner catalogue synced to website'
-            : 'Staff product details synced');
+            : 'Staff products synced to app cloud');
       }
       return true;
     } catch (error) {

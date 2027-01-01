@@ -1224,7 +1224,6 @@ class _StoreHomeState extends State<StoreHome> {
       try {
         final batch = FirebaseFirestore.instance.batch();
         batch.delete(FirebaseFirestore.instance.collection('products').doc(product.id));
-        batch.delete(FirebaseFirestore.instance.collection('public_products').doc(product.id));
         await batch.commit();
         if (!mounted) return;
         setState(() {
